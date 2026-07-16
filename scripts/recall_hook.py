@@ -9,6 +9,7 @@ when nothing relevant is found.
 Self-check: python3 recall_hook.py --self-test
 """
 
+import importlib.util as _ilu
 import json
 import re
 import sys
@@ -58,6 +59,30 @@ def score_file(path: Path, toks: set) -> tuple:
     return score, " | ".join(lines[:2])[:200]
 
 
+def _embed_mod():
+    try:
+        spec = _ilu.spec_from_file_location(
+            "embed_index", Path(__file__).parent / "embed_index.py")
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+
+def _embed_ok() -> bool:
+    m = _embed_mod()
+    return bool(m and m.embed("ping", timeout=3))
+
+
+def first_line(p: Path) -> str:
+    try:
+        return next((l.strip() for l in p.read_text(errors="ignore").splitlines()
+                     if l.strip()), "")[:200]
+    except OSError:
+        return ""
+
+
 def recall(message: str) -> str:
     toks = tokens(message)
     if not toks:
@@ -80,11 +105,22 @@ def recall(message: str) -> str:
                      "different name — amend that one if so; only otherwise write "
                      "a new ~/.hermes/playbooks/<slug>.md (format in README.md).")
 
-    # Memory-palace closets: top 3.
+    # Memory-palace closets: lexical top 3 ∪ vector top 3 (dedup by path).
     mem_hits = sorted(
         ((s, p, snip) for p in MEMO_DIR.rglob("closets/*.md")
          for s, snip in [score_file(p, toks)] if s >= 3),
         key=lambda x: -x[0])[:3]
+    seen = {str(p) for _s, p, _sn in mem_hits}
+    em = _embed_mod()
+    if em is not None:
+        qv = em.embed(message, timeout=5)
+        if qv:
+            for score, path in em.search(qv, top_k=3):
+                if score >= 0.55 and path not in seen:
+                    p = Path(path)
+                    _s, snip = score_file(p, toks)
+                    mem_hits.append((score, p, snip or first_line(p)))
+                    seen.add(path)
     for s, p, snip in mem_hits:
         parts.append(f"[recall] {p}: {snip}")
 
@@ -115,6 +151,9 @@ def self_test():
     assert short == ""
     assert "innercanvas" in tokens("push the icc site live"), "alias expansion"
     assert "deploy" in tokens("push the icc site live"), "synonym expansion"
+    if _embed_ok():
+        hybrid = recall("theme styling loads slowly after purging on the lms")
+        assert "[recall]" in hybrid, "vector fallback finds moodle cache closet"
     print("self-test OK")
 
 
