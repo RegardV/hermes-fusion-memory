@@ -23,7 +23,7 @@ Hermes knows this gap exists: its fourth layer is a socket for external memory p
 The plugin fuses two open-source ideas and fills the middle tier:
 
 - **[Fusion Brain](https://github.com/RegardV/Fusion-Brain)** contributes the semantic discipline: a single front door (`HOME.md`), a routing table (`RESOLVER.md`) that decides where every fact lives, and a nightly self-healing audit — so the store is *curated*, not accreted.
-- **[MemPalace](https://github.com/MemPalace/mempalace)** contributes the shape: wings (projects and people) → rooms (topics) → closets and drawers — so retrieval is scoped to a wing, not a trawl through a flat corpus. Full credit to that team; this plugin borrows their structure, not their code.
+- **[MemPalace](https://github.com/MemPalace/mempalace)** (by the [MemPalace team](https://github.com/MemPalace)) contributes the shape: wings (projects and people) → rooms (topics) → closets and drawers — so retrieval is scoped to a wing, not a trawl through a flat corpus. Full credit to that team — their store-everything-verbatim philosophy and palace structure hold the highest published LongMemEval retrieval scores, all local, all free; this plugin borrows their structure, not their code.
 
 Around that store, the plugin wires four behaviors into Hermes' plugin API:
 

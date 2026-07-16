@@ -244,8 +244,11 @@ fusion-memory/
 - **[Fusion Brain](https://github.com/RegardV/Fusion-Brain)** — the semantic
   vault pattern (LLM wiki after Andrej Karpathy, resolver after Garry Tan,
   single front door after Mario Valle Reyes).
-- **[MemPalace](https://github.com/MemPalace/mempalace)** — the
-  wings/rooms/closets/drawers organising principle. Structure borrowed,
-  code not; MemPalace itself is a separate, excellent project.
+- **[MemPalace](https://github.com/MemPalace/mempalace)** by the
+  [MemPalace team](https://github.com/MemPalace) — the
+  wings/rooms/closets/drawers organising principle, and the palace metaphor
+  itself. Structure borrowed, code not; MemPalace is a separate, excellent
+  project (highest published LongMemEval retrieval scores, fully local) and
+  deserves your star.
 
 MIT licensed.
