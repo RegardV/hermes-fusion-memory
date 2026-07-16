@@ -15,6 +15,7 @@ Usage:
 import json
 import re
 import sqlite3
+import sys
 from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -460,6 +461,13 @@ def run_hook(dry_run: bool = False):
         kg.set_watermark(max_id)
         update_home_md(entries)
         print(f"Done. {len(entries)} closet(s), {added} new triple(s). Watermark → msg {max_id}.")
+
+    try:
+        sys.path.insert(0, str(Path(__file__).parent))
+        import embed_index
+        embed_index.update()
+    except Exception as e:
+        print(f"embed index update skipped: {e}")
 
 # ──────────────────────────────────────────────────────────────
 # Knowledge graph visualization
