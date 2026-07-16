@@ -265,6 +265,8 @@ cd ~/.hermes/plugins/fusion-memory && git add scripts/memory_hook.py && git comm
 - Consumes: palace files, `contradictions.md` (n3's format: lines ending `— unresolved`), playbook `**Last verified:**` lines.
 - Produces: cron job `palace-audit` (03:00 daily, agent mode). `audit_prep.py` stdout is injected into the agent's prompt each run (Hermes `--script` default mode).
 
+- [ ] **Step 0: Routing hygiene** (added mid-execution after finding technology-named wings like `wing_moodle` with redundant `rooms/moodle`): (a) constrain `EXTRACT_PROMPT`'s `project:` field in `memory_hook.py` so technologies (moodle, wordpress, docker, …) are topics, never projects; (b) add RESOLVER.md rule 2b: technologies are never wings — route to `wing_<project>/rooms/<technology>/`. Exact texts in `.superpowers/sdd/brief-n4.md` Step 0.
+
 - [ ] **Step 1: Write `audit_prep.py`** — gathers the evidence; the agent does the judging:
 
 ```python
@@ -342,7 +344,7 @@ if __name__ == "__main__":
 
 ```bash
 hermes cron create --name palace-audit --script audit_prep.py --deliver local "0 3 * * *" \
-"You are the nightly memory-palace self-healing audit (Fusion Brain pattern). Above is tonight's findings report. For each finding: (1) Contradictions — read both facts' closets, decide which is current, close the loser by editing ~/.hermes/memory-palace/contradictions.md (change 'unresolved' to 'resolved: kept X') and update the wrong closet text; (2) Stale playbooks — read the playbook; if the procedure looks obsolete move it to ~/.hermes/playbooks/archive/, else leave it; (3) Duplicate candidates — read both closets; if they describe the same fact, merge into the better-located one and delete the other; (4) Empty wings — delete the empty directories. Be conservative: when unsure, leave it and note why. Finish by updating the 'Last audit' line in ~/.hermes/memory-palace/HOME.md (add it if absent)."
+"You are the nightly memory-palace self-healing audit (Fusion Brain pattern). Above is tonight's findings report. For each finding: (1) Contradictions — read both facts' closets, decide which is current, close the loser by editing ~/.hermes/memory-palace/contradictions.md (change 'unresolved' to 'resolved: kept X') and update the wrong closet text; (2) Stale playbooks — read the playbook; if the procedure looks obsolete move it to ~/.hermes/playbooks/archive/, else leave it; (3) Duplicate candidates — read both closets; if they describe the same fact, merge into the better-located one and delete the other; (4) Empty wings — delete the empty directories; (5) Topic-named wings — dissolve technology-named wings (RESOLVER.md rule 2b) by re-filing closets into the owning project's wing under rooms/<technology>/, max 3 wings per night; (6) Redundant rooms (wing_x/rooms/x) — merge or rename. Be conservative: when unsure, leave it and note why. Finish by updating the 'Last audit' line in ~/.hermes/memory-palace/HOME.md (add it if absent)."
 ```
 
 - [ ] **Step 4: Verify** — `hermes cron list` shows `palace-audit` scheduled `0 3 * * *`. Optionally `hermes cron run palace-audit` once and read the delivered output.
