@@ -1,5 +1,11 @@
 name: fusion-memory
 version: "1.0"
+author: RegardV
+provides_hooks:
+  - pre_llm_call
+  - on_session_end
+provides_tools:
+  - memory_search
 description: >
   Fusion Brain + MemPalace hybrid memory — bootstraps the memory-palace and
   playbooks, injects relevant recall into every turn (pre_llm_call), and adds
