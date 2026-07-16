@@ -23,7 +23,7 @@ SCRIPTS = HERMES_HOME / "scripts"
 MEMO_DIR = HERMES_HOME / "memory-palace"
 PLAYBOOKS = HERMES_HOME / "playbooks"
 CRON_JOBS = HERMES_HOME / "cron" / "jobs.json"
-EXPECTED_JOBS = {"memory-hook", "daily-infrastructure-ingest"}
+EXPECTED_JOBS = {"memory-hook", "daily-infrastructure-ingest", "palace-audit"}
 
 MIN_MSG_LEN = 20
 
