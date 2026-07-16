@@ -22,14 +22,24 @@ STOPWORDS = {
     "and", "or", "it", "this", "that", "with", "can", "we", "you", "i",
     "do", "how", "what", "please", "ok", "about", "at", "be", "as", "my",
 }
+
+ALIASES_FILE = Path("/home/regard/.hermes/scripts/recall_aliases.json")
+try:
+    ALIASES = json.loads(ALIASES_FILE.read_text())
+except (OSError, json.JSONDecodeError):
+    ALIASES = {}
+
 MAX_CONTEXT = 1800  # chars injected per turn, keep the tax small
 MIN_MSG_LEN = 20    # skip smalltalk
 
 
 def tokens(text: str) -> set:
-    return {t.rstrip("s") or t
+    base = {t.rstrip("s") or t
             for t in re.findall(r"[a-z0-9][a-z0-9_-]{2,}", text.lower())
             if t not in STOPWORDS}
+    for t in list(base):
+        base.update(ALIASES.get(t, ()))
+    return base
 
 
 def score_file(path: Path, toks: set) -> tuple:
@@ -103,6 +113,8 @@ def self_test():
     assert out == "" or "[recall]" in out
     short = recall("ok")
     assert short == ""
+    assert "innercanvas" in tokens("push the icc site live"), "alias expansion"
+    assert "deploy" in tokens("push the icc site live"), "synonym expansion"
     print("self-test OK")
 
 

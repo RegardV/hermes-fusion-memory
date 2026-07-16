@@ -1,0 +1,22 @@
+{
+  "icc": ["innercanvas"],
+  "innercanvascoaching": ["innercanvas"],
+  "ipy": ["inkypyrus"],
+  "pmb": ["polymarket", "lotterybot"],
+  "polybeta": ["polymarket"],
+  "pmm": ["hermes", "xrpl"],
+  "marble_b": ["hermes", "xrpl"],
+  "zhc": ["zai", "glm"],
+  "wp": ["wordpress"],
+  "wordpress": ["wp"],
+  "deploy": ["push", "live", "release"],
+  "push": ["deploy"],
+  "release": ["deploy"],
+  "live": ["deploy"],
+  "lms": ["moodle"],
+  "course": ["moodle"],
+  "shop": ["woocommerce", "storefront"],
+  "kb": ["vault", "obsidian"],
+  "memory": ["palace", "recall"],
+  "forge": ["hermesforge"]
+}
