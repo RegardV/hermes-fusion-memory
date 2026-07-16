@@ -13,6 +13,7 @@ source of truth, shared with the cron pipeline's sibling scripts).
 import importlib.util
 import json
 import logging
+import subprocess
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,19 @@ def register(ctx):
         return {"context": context} if context else None
 
     ctx.register_hook("pre_llm_call", on_pre_llm)
+
+    # --- Hook: capture on session end (real-time, cron is the backstop) ---
+    def on_session_end(**kwargs):
+        try:
+            subprocess.Popen(
+                ["flock", "-n", str(MEMO_DIR / ".capture.lock"),
+                 "python3", str(SCRIPTS / "memory_hook.py")],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+        except OSError:
+            logger.exception("fusion-memory: session-end capture spawn failed")
+
+    ctx.register_hook("on_session_end", on_session_end)
 
     # --- Tool: memory_search -------------------------------------------
     def _search(query: str, limit: int = 5) -> list:
