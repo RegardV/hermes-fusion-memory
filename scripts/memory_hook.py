@@ -412,6 +412,13 @@ def get_new_messages(after_id: int, limit: int = 200) -> tuple:
 def run_hook(dry_run: bool = False):
     """Main memory hook execution: new messages → LLM → closets + clean triples."""
     ensure_dir(MEMO_DIR)
+    import fcntl
+    lock_fh = open(MEMO_DIR / ".capture.lock", "a")
+    try:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("another capture run is in progress, skipping")
+        return
     ensure_dir(MEMO_DIR / "wings")
     _init_home_md()
     init_resolver_md()
@@ -538,6 +545,19 @@ def main():
             kg.add_triple("hermes", "related_to", "xrpl", contradictions_log=log)
             kg.add_triple("hermes", "related_to", "trading", contradictions_log=log)
             assert "trading" not in log.read_text(), "multi-valued predicate not flagged"
+
+        import fcntl, io, contextlib
+        ensure_dir(MEMO_DIR)
+        held_fh = open(MEMO_DIR / ".capture.lock", "a")
+        fcntl.flock(held_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            result = run_hook(dry_run=True)
+        fcntl.flock(held_fh.fileno(), fcntl.LOCK_UN)
+        held_fh.close()
+        assert result is None and "another capture run is in progress" in buf.getvalue(), \
+            "lock guard skips concurrent run"
+
         print("self-test OK")
         return
 
