@@ -19,6 +19,8 @@ DB = MEMO / "embed.db"
 OLLAMA = "http://localhost:11434/api/embeddings"
 MODEL = "nomic-embed-text"
 
+_CACHE = {"mtime": None, "rows": []}  # rows: [(path, vec, norm), ...]
+
 
 def embed(text: str, timeout: int = 20):
     """Return a 768-float vector, or None if Ollama is unreachable."""
@@ -71,20 +73,34 @@ def update() -> int:
     return done
 
 
+def _rows():
+    """Cached (path, vec, norm) rows, reloaded when embed.db's mtime changes."""
+    try:
+        mtime = DB.stat().st_mtime
+    except OSError:
+        return []
+    if _CACHE["mtime"] != mtime:
+        conn = _conn()
+        rows = []
+        for path, _h, vec_json in conn.execute("SELECT * FROM embeddings"):
+            v = json.loads(vec_json)
+            rows.append((path, v, math.sqrt(sum(x * x for x in v))))
+        conn.close()
+        _CACHE["mtime"] = mtime
+        _CACHE["rows"] = rows
+    return _CACHE["rows"]
+
+
 def search(query_vec, top_k: int = 3):
     """Brute-force cosine over the index -> [(score, path)] best-first."""
     if not query_vec or not DB.exists():
         return []
     qn = math.sqrt(sum(x * x for x in query_vec))
     hits = []
-    conn = _conn()
-    for path, _h, vec_json in conn.execute("SELECT * FROM embeddings"):
-        v = json.loads(vec_json)
+    for path, v, vn in _rows():
         dot = sum(a * b for a, b in zip(query_vec, v))
-        vn = math.sqrt(sum(x * x for x in v))
         if qn and vn:
             hits.append((dot / (qn * vn), path))
-    conn.close()
     return sorted(hits, reverse=True)[:top_k]
 
 

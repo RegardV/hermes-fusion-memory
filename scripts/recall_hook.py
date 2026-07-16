@@ -59,13 +59,20 @@ def score_file(path: Path, toks: set) -> tuple:
     return score, " | ".join(lines[:2])[:200]
 
 
+_EM = None
+
+
 def _embed_mod():
+    global _EM
+    if _EM is not None:
+        return _EM
     try:
         spec = _ilu.spec_from_file_location(
             "embed_index", Path(__file__).parent / "embed_index.py")
         mod = _ilu.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod
+        _EM = mod
+        return _EM
     except Exception:
         return None
 
@@ -111,16 +118,19 @@ def recall(message: str) -> str:
          for s, snip in [score_file(p, toks)] if s >= 3),
         key=lambda x: -x[0])[:3]
     seen = {str(p) for _s, p, _sn in mem_hits}
-    em = _embed_mod()
-    if em is not None:
-        qv = em.embed(message, timeout=5)
-        if qv:
-            for score, path in em.search(qv, top_k=3):
-                if score >= 0.55 and path not in seen:
-                    p = Path(path)
-                    _s, snip = score_file(p, toks)
-                    mem_hits.append((score, p, snip or first_line(p)))
-                    seen.add(path)
+    try:
+        em = _embed_mod()
+        if em is not None:
+            qv = em.embed(message, timeout=5)
+            if qv:
+                for score, path in em.search(qv, top_k=3):
+                    if score >= 0.55 and path not in seen:
+                        p = Path(path)
+                        _s, snip = score_file(p, toks)
+                        mem_hits.append((score, p, snip or first_line(p)))
+                        seen.add(path)
+    except Exception:
+        pass  # vector path degrades to lexical-only mem_hits already computed
     for s, p, snip in mem_hits:
         parts.append(f"[recall] {p}: {snip}")
 
