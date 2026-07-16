@@ -1,244 +1,243 @@
 # fusion-memory
 
 A [Hermes](https://github.com/matankley/hermes) plugin that gives the agent a
-**Fusion Brain + MemPalace hybrid memory**: it recalls relevant past knowledge
-before every task, maintains living **playbooks** of repeatable procedures, and
-exposes memory as a tool and a slash command — all local, all plain files, no
-external services.
+long-term memory it consults **before** acting: a Fusion Brain + MemPalace
+hybrid store that recalls relevant past knowledge into every turn, maintains
+living **playbooks** of repeatable procedures, and heals itself nightly — all
+local, all plain files, no external services.
 
 ```
-you: "warm up the moodle cache on hermesforge"
+you: "why are moodle pages slow after a cache purge?"
         │
-        ▼  pre_llm_call hook (this plugin, in-process, <0.3s)
-        │  injects: matching memory closets + best-matching playbook
+        ▼  pre_llm_call hook (in-process, ~0.3 s)
+        │  injects: 3 matching memory closets + best-matching playbook
         ▼
-agent starts the task already knowing:
-  - the cold theme-CSS recompile gotcha from 2026-07-12
-  - the exact warm-up script paths on sg1
-  - the playbook to follow — and the instruction to amend it with
-    anything new it learns before finishing
+agent: "Cold theme-CSS recompile — Boost Union regenerates its CSS on
+        first request. Not a slow app; run the warm-up script after purging."
+        (answered from memory, zero tool calls — real output, 2026-07-16)
 ```
 
----
+## Where it fits in Hermes' native memory
 
-## The two ideas it fuses
+Hermes ships four memory layers. They're shaped like a barbell: ~1,300 tokens
+of always-loaded identity on one end, gigabytes of raw searchable transcript
+on the other, and nothing in between. fusion-memory is the middle tier — the
+distilled operational knowledge that doesn't fit in the curated files and
+drowns in the transcripts, *pushed* at the agent instead of waiting to be
+searched for.
 
-| | Idea | Source |
-|---|------|--------|
-| **Semantic memory** | An LLM-compiled, interlinked knowledge vault with a single front door (`HOME.md`), a routing table (`RESOLVER.md`), and a nightly-curated wiki — routing beats scanning, so queries cost a fraction of the tokens | [Fusion Brain](https://github.com/RegardV/Fusion-Brain) (after Karpathy's LLM-wiki, Tan's resolver, Valle Reyes' front door) |
-| **Episodic memory** | Verbatim, structured storage organised like a building — wings (projects/people) → rooms (topics) → closets/drawers (the actual records) — so retrieval is scoped, not a flat-corpus trawl | [MemPalace](https://github.com/MemPalace/mempalace) (concepts only; this plugin shares no code with it) |
+| Layer | What it is | Role after fusion-memory |
+|---|---|---|
+| L1 `MEMORY.md`/`USER.md` | Two capped files (2,200 + 1,375 chars) in every system prompt | Unchanged — identity and standing preferences |
+| L2 Background review | Auto-curates L1 every 10 turns | Unchanged |
+| L3 `session_search` | Every conversation verbatim, FTS5, pull-only | Unchanged — the forensic layer ("what exactly was said") |
+| L4 Provider plugins | Socket for external memory services (Mem0, Honcho, …) | **fusion-memory fills this slot locally** — same prefetch/sync/extract lifecycle, implemented as ~600 lines of stdlib Python over markdown + SQLite instead of a cloud API |
+| **fusion-memory** | Wings → rooms → closets/drawers, knowledge graph, playbooks | What you know, injected when relevant |
 
-The hybrid store lives at `~/.hermes/memory-palace/`:
+Nothing native is disabled; the layers stack. The longer argument — and the
+full side-by-side against the eight official L4 providers — is in
+[docs/WHY.md](docs/WHY.md).
+
+## What it does
+
+Five things, wired through Hermes' plugin API (`register(ctx)`):
+
+1. **Recall, pushed into every turn.** A `pre_llm_call` hook scores your
+   message against every memory two ways — alias-expanded keyword matching
+   (knows your shorthand: "icc" → InnerCanvas, "push live" → deploy) unioned
+   with local vector search (Ollama `nomic-embed-text`, 274 MB) — and injects
+   the top 3 hits as `path: snippet` lines plus the best-matching playbook.
+   Guard rails: silent under 20 chars, ≤1,800 chars injected, ~0.3 s warm,
+   and every failure degrades to keyword-only, then to nothing — a broken
+   recall can never break a turn.
+
+2. **Playbooks — procedures that learn.** One markdown file per repeatable
+   procedure in `~/.hermes/playbooks/`. First time a task type appears, the
+   hook tells the agent to write one (after checking for a same-procedure
+   file under another name); every repeat injects it; every completion amends
+   it in place and bumps its `Last verified` date.
+
+3. **Capture, immediately and on schedule.** An `on_session_end` hook fires
+   the extraction pipeline the moment a conversation ends; a 30-minute cron
+   is the backstop; a daily 06:00 job ingests the Obsidian infrastructure
+   vault. An LLM distills decisions/facts/discoveries and routes them via
+   `RESOLVER.md` rules into wings (projects/people) → rooms (topics) →
+   closets (summaries) + drawers (detail), plus a SQLite knowledge graph.
+   One `fcntl` lock serializes every entry point. Conflicting facts on
+   functional predicates ("runs_on port 8787" vs "port 9999") are logged to
+   `contradictions.md` instead of silently coexisting.
+
+4. **Nightly self-healing.** A 03:00 `palace-audit` agent resolves logged
+   contradictions (including closing the losing knowledge-graph triple),
+   archives playbooks stale >90 days, merges duplicate closets, deletes
+   empty wings, and dissolves misrouted technology-named wings (rule 2b:
+   technologies are rooms, never wings). The palace is a git repository and
+   the audit snapshots before/after — any bad night is one `git revert` away.
+
+5. **On-demand access** — a `memory_search` tool for the agent mid-task, and
+   a `/palace` slash command for you, in the CLI and every gateway platform.
+
+## Examples
+
+**Semantic recall across vocabulary** (real test — the stored fact says
+"cold theme-CSS recompile after a cache purge"; the query shares almost no
+words with it):
 
 ```
-memory-palace/
-├── HOME.md            # front door — the map, read first
-├── RESOLVER.md        # routing table — where anything goes / lives
-├── kg.db              # SQLite knowledge graph (subject-predicate-object triples)
-├── captures/          # raw per-run capture JSON (the episodic firehose)
-└── wings/             # one wing per project/person
-    └── wing_moodle/
-        └── rooms/
-            └── moodle/
-                ├── closets/   # distilled summaries (what recall searches)
-                └── drawers/   # verbatim detail
+$ echo '{"user_message":"theme styling loads slowly after purging on the lms"}' \
+    | python3 ~/.hermes/scripts/recall_hook.py
+{"context": "[recall] No playbook matched this request. ...
+[recall] .../wing_moodle/rooms/.../closet_0001.md: SUMMARY: Moodle cache
+warm-up scripts — the >5s page loads are the cold theme-CSS recompile ..."}
 ```
 
-## What the plugin registers
+**The slash command:**
 
-Everything hangs off Hermes' plugin API — one directory, one `register(ctx)`:
+```
+/palace                     → Memory palace: 48 wings, 873 closets, 769 drawers. Playbooks: 0.
+/palace search moodle cache → scored hits with file paths + snippets
+```
 
-### 1. `pre_llm_call` recall hook — memory before the task
-
-Fires once per turn, in-process, before the tool-calling loop. It scores the
-user's message against every closet in the palace and every playbook with a
-hybrid retrieval — lexical token scoring UNION a vector search (Ollama
-`nomic-embed-text`) — and returns `{"context": ...}` which Hermes appends to
-the turn:
-
-- **Top 3 memory hits** as `path: snippet` lines — the agent reads the full
-  closet with its file tool only if it needs more. Cheap by default, deep on
-  demand.
-- **Best-matching playbook** (if any) with the standing instruction:
-  *read it, follow it, amend it with anything new before finishing.*
-- **If no playbook matched**: the instruction to `ls ~/.hermes/playbooks/`
-  first (LLM-judged dedup against differently-named playbooks), and only then
-  create a new one.
-
-Guard rails: silent on messages under 20 chars (smalltalk), silent when
-nothing scores, hard cap of ~1800 injected chars, and any internal error is
-caught and logged — a broken recall can never break a turn.
-
-**Lexical scoring**: lowercase tokens ≥3 chars, minimal stopword list, crude
-plural stemming (`playbooks` → `playbook`), now expanded with alias/synonym
-lookups from `recall_aliases.json`. A file scores +1 per query token present
-in its content and +3 per token in its filename; threshold 3. This hit-set is
-unioned with a vector search over the same content — see *Hybrid retrieval*
-under *Design notes* for the full picture.
-
-### 2. The playbook loop — procedures that learn
-
-`~/.hermes/playbooks/` holds one markdown file per repeatable procedure
-(deploys, cache warm-ups, migrations…). Format:
+**A playbook** (`~/.hermes/playbooks/moodle-cache-warmup.md`):
 
 ```markdown
-# <Task name>
+# Moodle cache warm-up
 
-**Last verified:** YYYY-MM-DD
+**Last verified:** 2026-07-16
 
 ## Goal
-One sentence.
+Pre-compile theme CSS after a cache purge so first visitors don't eat >5s loads.
 
 ## Steps
-1. ...
+1. ssh sg1, run ~/bin/moodle-warmup.sh <instance>
+2. Verify with curl -w '%{time_total}' against the login page.
 
 ## Gotchas
-- ...
+- Boost Union recompiles per-theme; warm every instance, not just one.
 ```
 
-The lifecycle is driven entirely by the recall hook's injected instructions —
-no extra machinery:
+The next time you say "purge and warm the founders moodle," this file is
+injected with the instruction: *follow it, amend it with anything new before
+finishing.*
 
-1. **First time** a task type is done → agent is told to create
-   `playbooks/<slug>.md` (after checking the directory for a same-procedure
-   file under a different name).
-2. **Every repeat** → the hook injects the playbook; the agent follows it.
-3. **Every completion** → the agent amends it in place: fixes wrong steps
-   (not appended corrections), adds gotchas, bumps *Last verified*.
-
-Filenames are the search keys — name playbooks with the words a future
-request would contain.
-
-### 3. `memory_search` tool — recall mid-task
-
-The hook fires once per turn; this tool covers "I need to look something else
-up halfway through." Searches palace + playbooks, returns scored
-`{path, snippet}` hits as JSON. Short queries get a proportionally lower
-score threshold so a two-word search can still match.
-
-### 4. `/palace` slash command — for you, not the agent
-
-Works in the CLI and every gateway platform (Telegram, Discord, …):
+**What the agent sees** — the hook appends to your message:
 
 ```
-/palace                    → status: wings / closets / drawers / playbook counts
-/palace search <query>     → scored hits with snippets
+[recall] Playbook exists: ~/.hermes/playbooks/moodle-cache-warmup.md — read it
+and follow it; amend it with anything new you learn before finishing.
+[recall] ~/.hermes/memory-palace/wings/wing_hermesforge/rooms/moodle/closets/closet_0003.md: ...
 ```
 
-### 5. Bootstrap — install is "drop the directory in"
-
-On every load, `register()` idempotently ensures the skeleton exists:
-`HOME.md` and `RESOLVER.md` (created via `memory_hook.py`'s init functions if
-missing), the `playbooks/` directory with its README, and it **warns** in the
-log if the capture cron jobs (below) are absent — recall would still work,
-but nothing new would be captured.
-
-### 6. `on_session_end` hook — real-time capture
-
-Fires when a session ends: spawns `memory_hook.py` detached (fire-and-forget,
-doesn't block session teardown). Same extract → route → file → KG pipeline
-the `memory-hook` cron job runs, just triggered immediately instead of
-waiting for the next 30-minute tick. Cron, session-end, and manual
-(`/palace`) runs all funnel through a single `fcntl` lock inside the script's
-`run_hook()`, so they never race each other.
-
-## What the plugin does NOT do: capture
-
-Writing new memories is deliberately left in Hermes' cron system (Hermes
-requires cron scripts to live in `~/.hermes/scripts/`):
-
-| Cron job | Schedule | Script | Does |
-|----------|----------|--------|------|
-| `memory-hook` | every 30 min | `memory_hook.py` | LLM-extracts decisions/facts/discoveries from recent session messages in `state.db`, routes them via RESOLVER rules into wing/room closets + drawers, updates the `kg.db` knowledge graph (conflicting values on functional predicates are logged to `contradictions.md` for the nightly audit to resolve), and incrementally updates the vector index (`embed.db`) via `embed_index.py` |
-| `daily-infrastructure-ingest` | 06:00 daily | `daily_infra_ingest.py` | Ingests the Obsidian infrastructure vault into the palace |
-| `palace-audit` | 03:00 daily | `audit_prep.py` + agent | Emits findings — contradictions, playbooks stale >90d, duplicate-candidate closets, empty wings — then an agent fixes them: dissolves technology-named wings (RESOLVER.md rule 2b — technologies are rooms, never wings) and merges redundant `wing_x/rooms/x` rooms. The palace is a git repo; the audit snapshots before/after so a bad run is one `git revert` away |
-
-The plugin reads what these write. Separation of concerns: cron captures
-(episodic), the palace organises (semantic), the plugin recalls. The
-`on_session_end` hook above doesn't change this — it only decides *when* the
-`memory_hook.py` pipeline runs (immediately, in addition to every 30 min);
-the extraction/routing/filing logic itself still lives entirely in the
-scripts.
-
-## Install on a fresh machine
+## Install
 
 ```bash
 # 1. The plugin
-git clone <this repo> ~/.hermes/plugins/fusion-memory
+git clone https://github.com/RegardV/hermes-fusion-memory ~/.hermes/plugins/fusion-memory
 
-# 2. The scripts the plugin imports (reference copies ship in scripts/)
+# 2. The pipeline scripts it imports (reference copies ship in scripts/)
 cp ~/.hermes/plugins/fusion-memory/scripts/* ~/.hermes/scripts/
 
 # 3. Enable it — standalone Hermes plugins are opt-in
 hermes plugins enable fusion-memory
 
-# 4. Restart Hermes (CLI and/or gateway) — bootstrap creates the palace
-#    skeleton; check the log for the cron-jobs warning and add the
-#    capture + audit cron jobs if you want new memories written and
-#    self-healed.
-
-# 4. OPTIONAL — vector recall. Everything degrades to lexical-only
-#    without this (see Hybrid retrieval below); nothing else breaks.
+# 4. OPTIONAL — vector recall (everything degrades to keyword-only without it)
+curl -fsSL https://ollama.com/install.sh | sh
 ollama pull nomic-embed-text
+
+# 5. The capture + audit cron jobs (schedules in the table in docs/WHY.md;
+#    the full audit prompt ships in docs/plans/2026-07-16-provider-parity.md, Task n4)
+hermes cron create --name memory-hook --script memory_hook.py --no-agent "30m"
+hermes cron create --name palace-audit --script audit_prep.py --deliver local "0 3 * * *" "<audit prompt>"
+
+# 6. Restart Hermes (CLI and/or gateway). Bootstrap creates the palace
+#    skeleton on first load and warns in the log if cron jobs are missing.
 ```
 
-No config, no consent prompt (plugins are trusted by directory placement),
-no dependencies beyond the Python stdlib — Ollama is optional and reached
-over HTTP, not installed as a package. The palace directory
-(`~/.hermes/memory-palace/`) is itself a git repo: the nightly audit commits
-a snapshot before and after it runs, so a bad auto-fix is one `git revert`
-away.
+No Python dependencies beyond the stdlib. Recommended: `git init` the palace
+(`~/.hermes/memory-palace`, with `kg.db`, `embed.db`, `.capture.lock` in
+`.gitignore`) so the nightly audit's snapshots give you rollback.
 
-> **Source of truth note:** at runtime the plugin imports
-> `recall_hook.py` / `memory_hook.py` from `~/.hermes/scripts/`, not from its
-> own `scripts/` folder — those are reference copies for fresh installs. If
-> you change the live scripts, refresh the copies here before committing.
+## Use
+
+Day to day: **nothing**. Recall is ambient — it fires on every qualifying
+turn in the CLI and every gateway platform. What's worth doing:
+
+- **Name playbooks with the words a future request would contain** —
+  filenames are search keys.
+- `/palace` for a health glance; `/palace search <query>` when you want to
+  see what the agent would see.
+- **Skim the audit's git commits** occasionally:
+  `git -C ~/.hermes/memory-palace log --oneline`. Disagree with a merge?
+  `git revert` it.
+- If you edit the live scripts in `~/.hermes/scripts/`, refresh the copies
+  in this repo's `scripts/` before committing.
+
+Tuning knobs live at the top of `scripts/recall_hook.py` (`MAX_CONTEXT` 1800,
+`MIN_MSG_LEN` 20, `STOPWORDS`) and `scripts/recall_aliases.json` (your
+shorthand → canonical terms — extend it as your vocabulary grows).
+
+## Remove
+
+```bash
+# 1. Disable the plugin (removes hooks, tool, /palace on next restart)
+hermes plugins disable fusion-memory
+
+# 2. Remove the cron jobs (get ids from `hermes cron list`)
+hermes cron remove <memory-hook-id> <palace-audit-id> <daily-ingest-id>
+
+# 3. Delete the code
+rm -rf ~/.hermes/plugins/fusion-memory
+rm ~/.hermes/scripts/{recall_hook.py,recall_aliases.json,memory_hook.py,memory_capture.py,embed_index.py,audit_prep.py}
+
+# 4. Your memories — keep or delete deliberately
+#    ~/.hermes/memory-palace/   (the knowledge; it's a git repo — archive it)
+#    ~/.hermes/playbooks/       (your procedures — probably keep these)
+
+# 5. Optional: remove Ollama if nothing else uses it
+sudo systemctl disable --now ollama && sudo rm /usr/local/bin/ollama
+```
+
+Native Hermes memory (L1–L3) is untouched throughout — removing this plugin
+returns you exactly to stock behavior.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| No recall injected | `hermes plugins list` → enabled? Restarted since? Message ≥20 chars? `/palace search <your words>` — does anything match? |
+| Recall feels keyword-only | `curl -s localhost:11434/api/tags` — Ollama up? First call after idle takes ~10 s (cold model load), then it's warm. |
+| Nothing new captured | `hermes cron list` → `memory-hook` last status ok? Log line "another capture run is in progress, skipping" is normal (the lock doing its job). |
+| Stale paths in recall right after an audit | Self-heals on the next capture run (the index refreshes even with no new messages). |
+| `/palace` missing | It was `/memory` before v1.1 — that name collides with a Hermes built-in. Update + restart. |
 
 ## Repository layout
 
 ```
 fusion-memory/
-├── plugin.yaml        # Hermes plugin manifest
-├── __init__.py        # register(ctx): bootstrap + hook + tool + command
-├── scripts/           # reference copies of the runtime/pipeline scripts
-│   ├── recall_hook.py       # search + recall logic (single source of truth)
-│   ├── memory_hook.py       # capture: extract → route → file → KG
-│   ├── memory_capture.py    # raw capture pass
-│   ├── embed_index.py       # incremental vector index builder (embed.db)
-│   ├── audit_prep.py        # nightly audit: findings for the self-healing agent
-│   └── recall_aliases.json  # alias/synonym expansion table for lexical scoring
+├── plugin.yaml            # manifest (declares hooks + tool)
+├── __init__.py            # register(ctx): bootstrap, hooks, tool, command
+├── scripts/               # reference copies of the pipeline (live in ~/.hermes/scripts/)
+│   ├── recall_hook.py         # hybrid recall (lexical ∪ vector) — single source of truth
+│   ├── recall_aliases.json    # your shorthand → canonical terms
+│   ├── memory_hook.py         # capture: extract → route → file → KG, + contradiction log
+│   ├── memory_capture.py      # raw capture pass
+│   ├── embed_index.py         # incremental vector index (Ollama → sqlite)
+│   └── audit_prep.py          # nightly findings report for the audit agent
+├── docs/
+│   ├── WHY.md                 # the full story + provider comparison
+│   └── plans/                 # the implementation plan this was built from
 └── README.md
 ```
 
-## Tuning knobs
-
-All in `scripts/recall_hook.py` (the live copy in `~/.hermes/scripts/`):
-
-| Constant | Default | Meaning |
-|----------|---------|---------|
-| `MAX_CONTEXT` | 1800 | max chars injected per turn |
-| `MIN_MSG_LEN` | 20 | messages shorter than this are never recalled against |
-| `STOPWORDS` | ~30 words | tokens ignored when scoring |
-
 ## Design notes / known ceilings
 
-- **Hybrid retrieval.** `recall()` unions two hit-sets: lexical token scoring
-  (alias/synonym-expanded via `recall_aliases.json`) and a vector search
-  (Ollama `nomic-embed-text` on `localhost:11434`, index at
-  `~/.hermes/memory-palace/embed.db`, built incrementally by the capture
-  cron via `embed_index.py`, cached in memory keyed on the index's mtime).
-  Warm recall runs ~0.3 s. If Ollama is down or the index is locked, the
-  vector side is skipped silently and recall falls back to the original
-  lexical-only path — a broken upgrade can never break a turn.
-- **Routing hygiene.** `EXTRACT_PROMPT` is constrained so technologies are
-  captured as topics, never projects — paired with the audit's wing-
-  dissolution rule (technologies are rooms, never wings) so tech mentions
-  don't spawn spurious wings in the first place.
-- **Playbook dedup is LLM-judged**, not enforced: the hook tells the agent to
-  check the directory before creating. Two sessions creating the same
-  playbook simultaneously is possible and benign — merge when noticed.
-- **The hook fires on every qualifying turn**, not just task starts. The
-  1800-char cap keeps the per-turn tax bounded.
+- **Hybrid retrieval, local-first.** Keyword scoring runs always; vectors are
+  additive and optional. Brute-force cosine over an in-memory, mtime-keyed
+  cache — fine to ~50k files, swap for a vector lib only past that.
+- **Playbook dedup is LLM-judged**, not enforced. Two sessions creating the
+  same playbook simultaneously is possible and benign — the audit merges it.
+- **The audit is autonomous but bounded**: max 3 wings dissolved per night,
+  conservative-when-unsure, and every run is a git commit.
 
 ## Credits
 
@@ -246,7 +245,7 @@ All in `scripts/recall_hook.py` (the live copy in `~/.hermes/scripts/`):
   vault pattern (LLM wiki after Andrej Karpathy, resolver after Garry Tan,
   single front door after Mario Valle Reyes).
 - **[MemPalace](https://github.com/MemPalace/mempalace)** — the
-  wings/rooms/closets/drawers organising principle. This plugin borrows the
-  structure, not the code; MemPalace itself is a separate, excellent project.
+  wings/rooms/closets/drawers organising principle. Structure borrowed,
+  code not; MemPalace itself is a separate, excellent project.
 
 MIT licensed.
