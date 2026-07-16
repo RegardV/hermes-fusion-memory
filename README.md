@@ -116,13 +116,13 @@ up halfway through." Searches palace + playbooks, returns scored
 `{path, snippet}` hits as JSON. Short queries get a proportionally lower
 score threshold so a two-word search can still match.
 
-### 4. `/memory` slash command — for you, not the agent
+### 4. `/palace` slash command — for you, not the agent
 
 Works in the CLI and every gateway platform (Telegram, Discord, …):
 
 ```
-/memory                    → status: wings / closets / drawers / playbook counts
-/memory search <query>     → scored hits with snippets
+/palace                    → status: wings / closets / drawers / playbook counts
+/palace search <query>     → scored hits with snippets
 ```
 
 ### 5. Bootstrap — install is "drop the directory in"
@@ -139,7 +139,7 @@ Fires when a session ends: spawns `memory_hook.py` detached (fire-and-forget,
 doesn't block session teardown). Same extract → route → file → KG pipeline
 the `memory-hook` cron job runs, just triggered immediately instead of
 waiting for the next 30-minute tick. Cron, session-end, and manual
-(`/memory`) runs all funnel through a single `fcntl` lock inside the script's
+(`/palace`) runs all funnel through a single `fcntl` lock inside the script's
 `run_hook()`, so they never race each other.
 
 ## What the plugin does NOT do: capture

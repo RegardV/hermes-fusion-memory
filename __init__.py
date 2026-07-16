@@ -4,7 +4,7 @@ On load: bootstraps the palace/playbooks skeleton and warns if the capture
 cron jobs are missing. Registers:
   - pre_llm_call hook  → inject relevant closets + best playbook into the turn
   - memory_search tool → on-demand palace/playbook search mid-task
-  - /memory command    → status | search <query>
+  - /palace command    → status | search <query>
 
 The search/recall logic lives in ~/.hermes/scripts/recall_hook.py (single
 source of truth, shared with the cron pipeline's sibling scripts).
@@ -151,7 +151,7 @@ def register(ctx):
         if args.startswith("search"):
             query = args[len("search"):].strip()
             if not query:
-                return "Usage: /memory search <query>"
+                return "Usage: /palace search <query>"
             hits = _search(query)
             if not hits:
                 return f"No memory found for: {query}"
@@ -166,10 +166,10 @@ def register(ctx):
                         if p.name != "README.md")
         return (f"Memory palace: {wings} wings, {closets} closets, "
                 f"{drawers} drawers. Playbooks: {playbooks}.\n"
-                f"Usage: /memory [search <query>]")
+                f"Usage: /palace [search <query>]")
 
     ctx.register_command(
-        name="memory",
+        name="palace",
         handler=handle_command,
         description="Memory palace status or search",
         args_hint="[search <query>]",
