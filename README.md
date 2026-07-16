@@ -169,7 +169,10 @@ git clone <this repo> ~/.hermes/plugins/fusion-memory
 # 2. The scripts the plugin imports (reference copies ship in scripts/)
 cp ~/.hermes/plugins/fusion-memory/scripts/* ~/.hermes/scripts/
 
-# 3. Restart Hermes (CLI and/or gateway) — bootstrap creates the palace
+# 3. Enable it — standalone Hermes plugins are opt-in
+hermes plugins enable fusion-memory
+
+# 4. Restart Hermes (CLI and/or gateway) — bootstrap creates the palace
 #    skeleton; check the log for the cron-jobs warning and add the
 #    capture + audit cron jobs if you want new memories written and
 #    self-healed.
