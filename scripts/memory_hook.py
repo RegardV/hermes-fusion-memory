@@ -179,7 +179,7 @@ Rules:
 - Each fact becomes one entry:
   type: one of facts|preferences|events|discoveries|advice
   topic: 1-2 lowercase words
-  project: short project/system name the fact belongs to, or null
+  project: the business or code project the fact belongs to (e.g. afrecosoil, ptylaunchpad, hermesforge, founders, realandworks, inkypyrus, hermes, katbot), or null. NEVER a technology: moodle, wordpress, docker, kubernetes, ssh, dns and similar are topics, not projects — put those in "topic" and name the project they serve, or null if unknown.
   person: person's first name the fact is about, or null
   summary: the fact in <= 20 words, self-contained
   triples: 1-3 of {"s": short entity, "p": snake_case verb <= 3 words, "o": concrete value <= 12 words}
