@@ -84,11 +84,13 @@ def register(ctx):
     ctx.register_hook("pre_llm_call", on_pre_llm)
 
     # --- Hook: capture on session end (real-time, cron is the backstop) ---
+    # Serialization against cron/manual runs happens via the in-script fcntl
+    # lock in run_hook() (memory_hook.py) — do not wrap with flock here too,
+    # two independent lock acquisitions on the same path deadlock each other.
     def on_session_end(**kwargs):
         try:
             subprocess.Popen(
-                ["flock", "-n", str(MEMO_DIR / ".capture.lock"),
-                 "python3", str(SCRIPTS / "memory_hook.py")],
+                ["python3", str(SCRIPTS / "memory_hook.py")],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True)
         except OSError:
