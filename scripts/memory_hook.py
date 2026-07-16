@@ -50,6 +50,11 @@ class Memory:
 # Knowledge Graph (SQLite)
 # ──────────────────────────────────────────────────────────────
 
+# Predicates where one subject should have ONE current value; anything else
+# (related_to, mentions, ...) is multi-valued and never a contradiction.
+FUNCTIONAL_PREDICATES = {"runs_on", "located_at", "uses_port", "hosted_on",
+                         "status", "owned_by", "deployed_to", "version"}
+
 class KnowledgeGraph:
     def __init__(self, db_path: Path):
         self.path = db_path
@@ -88,9 +93,23 @@ class KnowledgeGraph:
         conn.commit()
         conn.close()
 
-    def add_triple(self, subject: str, predicate: str, obj: str, valid_from: Optional[str] = None):
+    def add_triple(self, subject: str, predicate: str, obj: str,
+                   valid_from: Optional[str] = None,
+                   contradictions_log: Optional[Path] = None):
+        log = contradictions_log or CONTRADICTIONS_LOG
         conn = sqlite3.connect(str(self.path))
         c = conn.cursor()
+        if predicate in FUNCTIONAL_PREDICATES:
+            c.execute(
+                "SELECT object, valid_from FROM triples WHERE subject = ? "
+                "AND predicate = ? AND object != ? AND valid_until IS NULL",
+                (subject, predicate, obj))
+            for old_obj, old_from in c.fetchall():
+                with open(log, "a") as fh:
+                    fh.write(
+                        f"- {datetime.now():%Y-%m-%d} **{subject} {predicate}**: "
+                        f"existing `{old_obj}` (since {old_from}) vs new `{obj}` "
+                        f"— unresolved\n")
         c.execute(
             "INSERT INTO triples (subject, predicate, object, valid_from) VALUES (?, ?, ?, ?)",
             (subject, predicate, obj, valid_from or datetime.now().strftime("%Y-%m-%d")),
@@ -505,7 +524,22 @@ def main():
     parser.add_argument("--search", type=str, help="Search for a topic")
     parser.add_argument("--graph", action="store_true", help="Render knowledge graph SVG")
     parser.add_argument("--wake-up", action="store_true", help="Load L0+L1 context")
+    parser.add_argument("--self-test", action="store_true", help="Run self-checks")
     args = parser.parse_args()
+
+    if args.self_test:
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            kg = KnowledgeGraph(Path(td) / "kg.db")
+            log = Path(td) / "contradictions.md"
+            kg.add_triple("hermes", "runs_on", "port 8787", contradictions_log=log)
+            kg.add_triple("hermes", "runs_on", "port 9999", contradictions_log=log)
+            assert log.exists() and "port 8787" in log.read_text(), "contradiction logged"
+            kg.add_triple("hermes", "related_to", "xrpl", contradictions_log=log)
+            kg.add_triple("hermes", "related_to", "trading", contradictions_log=log)
+            assert "trading" not in log.read_text(), "multi-valued predicate not flagged"
+        print("self-test OK")
+        return
 
     if args.status:
         print("=" * 60)
