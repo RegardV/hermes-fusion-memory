@@ -1,3 +1,5 @@
+![Fusion Memory](FusionMemory.jpg)
+
 # fusion-memory
 
 A [Hermes](https://github.com/NousResearch/hermes-agent) plugin that gives the agent a
