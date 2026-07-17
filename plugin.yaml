@@ -1,5 +1,5 @@
 name: fusion-memory
-version: "1.0"
+version: "1.1"
 author: RegardV
 provides_hooks:
   - pre_llm_call
@@ -8,6 +8,7 @@ provides_tools:
   - memory_search
 description: >
   Fusion Brain + MemPalace hybrid memory — bootstraps the memory-palace and
-  playbooks, injects relevant recall into every turn (pre_llm_call), and adds
-  a memory_search tool plus a /memory slash command. Capture stays in the
-  existing ~/.hermes/scripts cron jobs (memory-hook, daily-infrastructure-ingest).
+  playbooks, injects relevant recall into every turn (pre_llm_call), fires
+  capture on session end, and adds a memory_search tool plus a /palace slash
+  command. Scheduled capture and the nightly audit run as Hermes cron jobs
+  (memory-hook, daily-infrastructure-ingest, palace-audit).

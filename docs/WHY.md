@@ -14,9 +14,9 @@ On one end sits **curated memory** — two files, `MEMORY.md` and `USER.md`, har
 
 On the other end sits **session search** — every conversation ever, stored verbatim in SQLite with full-text search. Unlimited, exact, and *pull-only*: it helps precisely when the agent already suspects something is there and goes looking.
 
-Between 1,300 hot tokens and gigabytes of cold transcript, there is nothing. Six months of distilled operational knowledge — which server runs which stack, what fixed the printer, why the cache is slow on Mondays — doesn't fit in the curated files and drowns in the transcripts. Worse, nothing *pushes* that knowledge at the agent. A lesson learned in March helps in July only if the July agent thinks to search for it. Mostly it doesn't. It re-derives, re-debugs, re-asks.
+Between 1,300 hot tokens and an ever-growing cold transcript archive, there is — out of the box — nothing. Six months of distilled operational knowledge — which server runs which stack, what fixed the printer, why the cache is slow on Mondays — doesn't fit in the curated files and drowns in the transcripts. Worse, nothing *pushes* that knowledge at the agent. A lesson learned in March helps in July only if the July agent thinks to search for it. Mostly it doesn't. It re-derives, re-debugs, re-asks.
 
-Hermes knows this gap exists: its fourth layer is a socket for external memory providers — Honcho, Mem0, Supermemory and five others — that prefetch relevant memories per turn and sync conversations out. But the sockets mostly lead to cloud APIs, opaque stores, and services that only ever see chat.
+Hermes knows this gap exists: its fourth layer is a socket for memory provider plugins — Honcho, Mem0, Supermemory and five others — that prefetch relevant memories per turn and sync conversations out. But only one provider can be active, none is by default, and the sockets mostly lead to cloud APIs and opaque stores. Even the one fully local option (Holographic, a SQLite fact store) shares the interface's blind spot: the provider contract feeds them conversation turns and nothing else — they only ever see chat.
 
 ## What fusion-memory puts in the gap
 
@@ -40,7 +40,7 @@ Plus the piece none of the native layers or providers have: **playbooks**. One m
 |---|---|---|---|---|---|
 | **Capacity** | ~1,300 tokens | (curates L1) | Unlimited | Unlimited | Unlimited |
 | **Content** | Identity, standing preferences | — | Raw verbatim transcripts | Extracted memories, opaque | Distilled facts, routed into wings/rooms + a knowledge graph |
-| **Written by** | Agent tool, on overflow must consolidate | Auto-curation every 10 turns | Everything, automatically | Per-turn sync to service | LLM extraction: 30-min cron + session end + daily vault ingest |
+| **Written by** | Agent tool, on overflow must consolidate | Auto-curation every 10 turns | Everything, automatically | Per-turn sync to the provider | LLM extraction: 30-min cron + session end + daily vault ingest |
 | **Recall** | Always in prompt | — | Pull — agent must search | Pushed prefetch per turn | Pushed per turn (hybrid lexical ∪ vector) + on-demand tool + `/memory` command |
 | **Sees** | Conversations | Conversations | Conversations | Conversations | Conversations **and** the infrastructure vault |
 | **Reasoning** | Forced consolidation | LLM judgment | — | Varies by provider | Write-time contradiction detection → nightly resolution |
@@ -63,7 +63,7 @@ background      L2  10-turn review           →  keeps L1 tight
 background      ★   capture + nightly audit  →  keeps the palace true
 ```
 
-Functionally, fusion-memory *is* a Layer-4 provider — prefetch, sync, extract — implemented as ~600 lines of stdlib Python against local files instead of a service. The comparison to the eight official providers comes down to one trade: they offer managed infrastructure; this offers playbooks, vault ingest, and a memory you can open in Obsidian, grep, diff, and revert. For a single operator running everything local-first, that trade isn't close.
+Functionally, fusion-memory *is* a Layer-4 provider — prefetch, sync, extract — implemented as ~600 lines of stdlib Python against local files instead of a service. The comparison to the eight official providers comes down to what each side brings: most offer managed infrastructure; the nearest neighbor, Holographic, is local like this one but stores facts in an opaque database and, like every provider, sees only chat. This offers playbooks, vault ingest, and a memory you can open in Obsidian, grep, diff, and revert. For a single operator running everything local-first, that trade isn't close.
 
 ## What else: it was built the way it works
 

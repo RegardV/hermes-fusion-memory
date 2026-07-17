@@ -1,6 +1,6 @@
 # fusion-memory
 
-A [Hermes](https://github.com/matankley/hermes) plugin that gives the agent a
+A [Hermes](https://github.com/NousResearch/hermes-agent) plugin that gives the agent a
 long-term memory it consults **before** acting: a Fusion Brain + MemPalace
 hybrid store that recalls relevant past knowledge into every turn, maintains
 living **playbooks** of repeatable procedures, and heals itself nightly — all
@@ -20,8 +20,9 @@ agent: "Cold theme-CSS recompile — Boost Union regenerates its CSS on
 ## Where it fits in Hermes' native memory
 
 Hermes ships four memory layers. They're shaped like a barbell: ~1,300 tokens
-of always-loaded identity on one end, gigabytes of raw searchable transcript
-on the other, and nothing in between. fusion-memory is the middle tier — the
+of always-loaded identity on one end, an ever-growing archive of raw
+searchable transcript on the other, and — out of the box — nothing in
+between. fusion-memory is the middle tier — the
 distilled operational knowledge that doesn't fit in the curated files and
 drowns in the transcripts, *pushed* at the agent instead of waiting to be
 searched for.
@@ -31,7 +32,7 @@ searched for.
 | L1 `MEMORY.md`/`USER.md` | Two capped files (2,200 + 1,375 chars) in every system prompt | Unchanged — identity and standing preferences |
 | L2 Background review | Auto-curates L1 every 10 turns | Unchanged |
 | L3 `session_search` | Every conversation verbatim, FTS5, pull-only | Unchanged — the forensic layer ("what exactly was said") |
-| L4 Provider plugins | Socket for external memory services (Mem0, Honcho, …) | **fusion-memory fills this slot locally** — same prefetch/sync/extract lifecycle, implemented as ~600 lines of stdlib Python over markdown + SQLite instead of a cloud API |
+| L4 Provider plugins | Socket for memory providers (Mem0, Honcho, Holographic, …) — one active at a time, none by default; mostly cloud APIs, and all fed conversations only | **fusion-memory fills this slot** — same prefetch/sync/extract lifecycle, ~600 lines of stdlib Python over markdown + SQLite, and it also sees the infrastructure vault |
 | **fusion-memory** | Wings → rooms → closets/drawers, knowledge graph, playbooks | What you know, injected when relevant |
 
 Nothing native is disabled; the layers stack. The longer argument — and the
@@ -98,7 +99,8 @@ warm-up scripts — the >5s page loads are the cold theme-CSS recompile ..."}
 /palace search moodle cache → scored hits with file paths + snippets
 ```
 
-**A playbook** (`~/.hermes/playbooks/moodle-cache-warmup.md`):
+**What a playbook looks like** (illustrative — the agent writes these as
+repeatable procedures come up):
 
 ```markdown
 # Moodle cache warm-up
