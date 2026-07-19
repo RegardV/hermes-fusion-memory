@@ -6,13 +6,15 @@ Extracts entities (people, projects, topics) and relationships.
 """
 
 import json
+import os
 import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-CAPTURES_DIR = Path("/home/regard/.hermes/memory-palace/captures")
-SESSIONS_DB = Path("/home/regard/.hermes/state.db")
+HERMES = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
+CAPTURES_DIR = HERMES / "memory-palace" / "captures"
+SESSIONS_DB = HERMES / "state.db"
 
 # ── Classification ──────────────────────────────────────────
 

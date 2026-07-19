@@ -13,6 +13,7 @@ Usage:
 """
 
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -25,12 +26,13 @@ from typing import Optional
 # Configuration
 # ──────────────────────────────────────────────────────────────
 
-MEMO_DIR = Path("/home/regard/.hermes/memory-palace")
+HERMES = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
+MEMO_DIR = HERMES / "memory-palace"
 HOME_MD = MEMO_DIR / "HOME.md"
 RESOLVER_MD = MEMO_DIR / "RESOLVER.md"
 KG_DB = MEMO_DIR / "kg.db"
 CONTRADICTIONS_LOG = MEMO_DIR / "contradictions.md"
-SESSIONS_DB = Path("/home/regard/.hermes/state.db")
+SESSIONS_DB = HERMES / "state.db"
 
 # ──────────────────────────────────────────────────────────────
 # Data structures
@@ -524,7 +526,7 @@ def render_graph(path: Path = None):
         svg += f'  <text x="{p[0]:.0f}" y="{p[1]:.0f}" text-anchor="middle" dominant-baseline="central" class="node" fill="#fff">{name}</text>\n'
 
     svg += "</svg>\n"
-    out_path = path or Path("/home/regard/Documents/knowledge-graph.svg")
+    out_path = path or (Path.home() / "Documents" / "knowledge-graph.svg")
     out_path.write_text(svg)
     print(f"SVG written to {out_path}")
 

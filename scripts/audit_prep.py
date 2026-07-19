@@ -2,13 +2,15 @@
 """Nightly palace audit prep — emits findings for the audit agent to fix.
 Self-check: python3 audit_prep.py --self-test
 """
+import os
 import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-MEMO = Path("/home/regard/.hermes/memory-palace")
-PLAYBOOKS = Path("/home/regard/.hermes/playbooks")
+HERMES = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
+MEMO = HERMES / "memory-palace"
+PLAYBOOKS = HERMES / "playbooks"
 STALE_DAYS = 90
 
 

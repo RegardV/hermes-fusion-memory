@@ -8,13 +8,15 @@ Self-check: python3 embed_index.py --self-test  (needs Ollama up)
 import hashlib
 import json
 import math
+import os
 import sqlite3
 import sys
 import urllib.request
 from pathlib import Path
 
-MEMO = Path("/home/regard/.hermes/memory-palace")
-PLAYBOOKS = Path("/home/regard/.hermes/playbooks")
+HERMES = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
+MEMO = HERMES / "memory-palace"
+PLAYBOOKS = HERMES / "playbooks"
 DB = MEMO / "embed.db"
 OLLAMA = "http://localhost:11434/api/embeddings"
 MODEL = "nomic-embed-text"

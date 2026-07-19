@@ -11,12 +11,14 @@ Self-check: python3 recall_hook.py --self-test
 
 import importlib.util as _ilu
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
-MEMO_DIR = Path("/home/regard/.hermes/memory-palace")
-PLAYBOOKS = Path("/home/regard/.hermes/playbooks")
+HERMES = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
+MEMO_DIR = HERMES / "memory-palace"
+PLAYBOOKS = HERMES / "playbooks"
 
 STOPWORDS = {
     "the", "a", "an", "is", "are", "was", "to", "of", "in", "on", "for",
@@ -24,7 +26,7 @@ STOPWORDS = {
     "do", "how", "what", "please", "ok", "about", "at", "be", "as", "my",
 }
 
-ALIASES_FILE = Path("/home/regard/.hermes/scripts/recall_aliases.json")
+ALIASES_FILE = HERMES / "scripts" / "recall_aliases.json"
 try:
     ALIASES = json.loads(ALIASES_FILE.read_text())
 except (OSError, json.JSONDecodeError):
