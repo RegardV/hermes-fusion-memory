@@ -304,6 +304,7 @@ def _init_home_md():
 ## Recent Activity
 
 - Last ingest: {datetime.now().strftime("%Y-%m-%d %H:%M")}
+- Last audit: (never run yet)
 
 ---
 

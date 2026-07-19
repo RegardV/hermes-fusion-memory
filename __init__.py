@@ -23,7 +23,11 @@ SCRIPTS = HERMES_HOME / "scripts"
 MEMO_DIR = HERMES_HOME / "memory-palace"
 PLAYBOOKS = HERMES_HOME / "playbooks"
 CRON_JOBS = HERMES_HOME / "cron" / "jobs.json"
-EXPECTED_JOBS = {"memory-hook", "daily-infrastructure-ingest", "palace-audit"}
+# The two generic capture/maintenance jobs every install needs. The Obsidian
+# infrastructure vault ingest (daily-infrastructure-ingest) is an optional,
+# user-specific add-on — not expected by default, so a fresh install without a
+# vault doesn't get a spurious "missing job" warning.
+EXPECTED_JOBS = {"memory-hook", "palace-audit"}
 
 MIN_MSG_LEN = 20
 

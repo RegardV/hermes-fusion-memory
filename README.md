@@ -148,13 +148,20 @@ hermes plugins enable fusion-memory
 curl -fsSL https://ollama.com/install.sh | sh
 ollama pull nomic-embed-text
 
-# 5. The capture + audit cron jobs (schedules in the table in docs/WHY.md;
-#    the full audit prompt ships in docs/plans/2026-07-16-provider-parity.md, Task n4)
+# 5. The two cron jobs. The audit prompt is system-agnostic and ships as
+#    scripts/palace_audit_prompt.md (installed to ~/.hermes/scripts/), so it is
+#    version-controlled — no need to paste it by hand.
 hermes cron create --name memory-hook --script memory_hook.py --no-agent "30m"
-hermes cron create --name palace-audit --script audit_prep.py --deliver local "0 3 * * *" "<audit prompt>"
+hermes cron create --name palace-audit --script audit_prep.py --deliver local "0 3 * * *" \
+  "$(cat ~/.hermes/scripts/palace_audit_prompt.md)"
 
 # 6. Restart Hermes (CLI and/or gateway). Bootstrap creates the palace
-#    skeleton on first load and warns in the log if cron jobs are missing.
+#    skeleton on first load and warns in the log if the two jobs are missing.
+
+# OPTIONAL — daily ingest of an Obsidian infrastructure vault. User-specific
+# (needs your own daily_infra_ingest.py + vault path); not required, and the
+# bootstrap does NOT warn if it's absent.
+# hermes cron create --name daily-infrastructure-ingest --script daily_infra_ingest.py --no-agent "0 6 * * *"
 ```
 
 No Python dependencies beyond the stdlib. Recommended: `git init` the palace
