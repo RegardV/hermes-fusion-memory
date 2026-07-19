@@ -159,8 +159,8 @@ def self_test():
     assert out == "" or "[recall]" in out
     short = recall("ok")
     assert short == ""
-    assert "innercanvas" in tokens("push the icc site live"), "alias expansion"
-    assert "deploy" in tokens("push the icc site live"), "synonym expansion"
+    assert "palace" in tokens("search my memory store"), "alias expansion (json)"
+    assert "deploy" in tokens("push the site live"), "synonym expansion"
     if _embed_ok():
         hybrid = recall("theme styling loads slowly after purging on the lms")
         assert "[recall]" in hybrid, "vector fallback finds moodle cache closet"
