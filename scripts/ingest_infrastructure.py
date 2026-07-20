@@ -261,6 +261,10 @@ def save_state(last_commit: str, hashes: set):
 # ──────────────────────────────────────────────────────────────
 
 def ingest(dry_run: bool = False, since: Optional[str] = None):
+    if not (INFRA_VAULT / ".git").is_dir():
+        print(f"No git vault at {INFRA_VAULT} — nothing to ingest. "
+              f"Set up the vault (see vault-sync/) or export INFRA_VAULT. Skipping.")
+        return
     ensure_dir(MEMO_DIR)
     ensure_dir(MEMO_DIR / "wings")
     last_commit, seen = load_state()

@@ -52,7 +52,8 @@ def report() -> str:
     dupes = duplicate_candidates()
     lines.append(f"\n### Duplicate-candidate closets ({len(dupes)})")
     lines.extend(f"- {d}" for d in dupes)
-    empty = [f"- {w}" for w in (MEMO / "wings").iterdir()
+    wings_dir = MEMO / "wings"
+    empty = [f"- {w}" for w in (sorted(wings_dir.iterdir()) if wings_dir.exists() else [])
              if w.is_dir() and not any(w.rglob("*.md"))]
     lines.append(f"\n### Empty wings ({len(empty)})")
     lines.extend(empty)
