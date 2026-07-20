@@ -133,41 +133,106 @@ and follow it; amend it with anything new you learn before finishing.
 [recall] ~/.hermes/memory-palace/wings/wing_hermesforge/rooms/moodle/closets/closet_0003.md: ...
 ```
 
-## Install
+## Install — and what each phase unlocks
+
+Installs in **layers. Each works on its own; nothing downstream breaks if you stop
+at any rung.** Phase 1 gives you a working memory in two minutes; the rest is opt-in.
+
+### Phase 1 — Core memory  *(required · ~2 min · zero config · stdlib only)*
 
 ```bash
-# 1. The plugin
+# The plugin
 git clone https://github.com/RegardV/hermes-fusion-memory ~/.hermes/plugins/fusion-memory
 
-# 2. The pipeline scripts it imports (reference copies ship in scripts/)
+# The pipeline scripts it runs (reference copies ship in scripts/ → live in ~/.hermes/scripts/)
 cp ~/.hermes/plugins/fusion-memory/scripts/* ~/.hermes/scripts/
 
-# 3. Enable it — standalone Hermes plugins are opt-in
+# Enable (standalone Hermes plugins are opt-in), then restart Hermes (CLI and/or gateway)
 hermes plugins enable fusion-memory
-
-# 4. OPTIONAL — vector recall (everything degrades to keyword-only without it)
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull nomic-embed-text
-
-# 5. The two cron jobs. The audit prompt is system-agnostic and ships as
-#    scripts/palace_audit_prompt.md (installed to ~/.hermes/scripts/), so it is
-#    version-controlled — no need to paste it by hand.
-hermes cron create --name memory-hook --script memory_hook.py --no-agent "30m"
-hermes cron create --name palace-audit --script audit_prep.py --deliver local "0 3 * * *" \
-  "$(cat ~/.hermes/scripts/palace_audit_prompt.md)"
-
-# 6. Restart Hermes (CLI and/or gateway). Bootstrap creates the palace
-#    skeleton on first load and warns in the log if the two jobs are missing.
-
-# OPTIONAL — the two-stage infrastructure-vault pipeline (central memory core fed
-# from your machines). Ships as templates + a config; setup in vault-sync/README.md.
-# Configure scripts/ingest_entities.json with your people/projects, then:
-# hermes cron create --name daily-infrastructure-ingest --script daily_infra_ingest.py --no-agent "30 7 * * *"
 ```
 
-No Python dependencies beyond the stdlib. Recommended: `git init` the palace
-(`~/.hermes/memory-palace`, with `kg.db`, `embed.db`, `.capture.lock` in
-`.gitignore`) so the nightly audit's snapshots give you rollback.
+On first load, bootstrap creates the palace skeleton — `~/.hermes/memory-palace/`
+with `HOME.md` (front door) + `RESOLVER.md` (routing rules) — and `~/.hermes/playbooks/`.
+
+**Make the palace a git repo** so the nightly audit's snapshots are revertible:
+
+```bash
+cd ~/.hermes/memory-palace && git init -q
+printf '%s\n' kg.db embed.db .capture.lock .ingest_state.json > .gitignore
+git add -A && git commit -qm "init palace"
+```
+
+✅ **Unlocks:** pushed recall on every turn (silent until memories accumulate), the
+`memory_search` tool, and the `/palace` command.
+
+### Phase 2 — Vector recall  *(optional · one command)*
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+ollama pull nomic-embed-text          # 274 MB
+```
+
+✅ **Unlocks:** hybrid recall (keyword ∪ semantic) — finds facts written in
+different words than your query. Skip it and recall degrades cleanly to keyword-only.
+
+### Phase 3 — Automatic capture & nightly self-heal  *(recommended)*
+
+```bash
+# 30-min capture backstop (session-end capture already fires via the plugin hook)
+hermes cron create --name memory-hook --script memory_hook.py --no-agent "30m"
+
+# 03:00 self-healing audit — the prompt ships version-controlled, no pasting
+hermes cron create --name palace-audit --script audit_prep.py --deliver local "0 3 * * *" \
+  "$(cat ~/.hermes/scripts/palace_audit_prompt.md)"
+```
+
+✅ **Unlocks:** capture runs unattended; a nightly janitor resolves contradictions,
+merges duplicates, and keeps routing clean — every run git-snapshotted, one
+`git revert` from undone. (Bootstrap logs a one-line warning until these two exist.)
+
+### Phase 4 — Infrastructure vault pipeline  *(optional · power feature)*
+
+A central memory core: your machines scanned nightly into a git-versioned Obsidian
+vault, then delta-fed into the palace. **Full setup in
+[vault-sync/README.md](vault-sync/README.md)** — in short:
+
+```bash
+# 1. Tell the ingest who your people/projects are (technologies stay in `topics`)
+$EDITOR ~/.hermes/scripts/ingest_entities.json
+
+# 2. Stand up the scanner (Stage 1): copy vault-sync/ templates into your vault's
+#    .sync/, edit YOUR host list, schedule on the SYSTEM crontab (e.g. 12 7 * * *)
+
+# 3. Baseline the palace ingest once (records current vault as "seen", imports nothing)
+python3 ~/.hermes/scripts/ingest_infrastructure.py
+
+# 4. Schedule Stage 2 AFTER the scan
+hermes cron create --name daily-infrastructure-ingest \
+  --script daily_infra_ingest.py --no-agent "30 7 * * *"
+```
+
+✅ **Unlocks:** cold infrastructure knowledge — which server runs what, the fix that
+took an afternoon — pushed into recall and kept current by daily deltas. Safe by
+default: no vault yet → the ingest prints a skip and exits 0.
+
+> **Ordering matters:** `03:00` audit → `07:12` scan (→ vault) → `07:30` ingest
+> (→ palace). Stage 2 runs *after* Stage 1 so the palace gets the same morning's
+> changes; the audit runs earlier so it never fights fresh imports.
+
+## Customize — the data you bring
+
+The repo ships the **system**; three files hold **your data** (all local — the
+shipped copies are placeholders):
+
+| File | Ships as | Make it yours |
+|---|---|---|
+| `~/.hermes/scripts/ingest_entities.json` | empty people/projects + generic tech `topics` | your people & projects (they own wings); keep technologies in `topics` — they become rooms, never wings (rule 2b) |
+| `~/.hermes/scripts/recall_aliases.json` | generic synonyms (`deploy`, `wp`, …) | your shorthand — `"icc": ["innercanvas"]`, `"k8s": ["kubernetes"]` |
+| `vault-sync/SYNC-PROMPT.md` | `<host>` placeholders | your real hostnames + per-host spot-checks |
+
+Paths honor `HERMES_HOME` and `INFRA_VAULT` env overrides. Recall tuning knobs are
+at the top of `scripts/recall_hook.py` (`MAX_CONTEXT` 1800, `MIN_MSG_LEN` 20,
+`STOPWORDS`).
 
 ## Use
 
@@ -182,11 +247,7 @@ turn in the CLI and every gateway platform. What's worth doing:
   `git -C ~/.hermes/memory-palace log --oneline`. Disagree with a merge?
   `git revert` it.
 - If you edit the live scripts in `~/.hermes/scripts/`, refresh the copies
-  in this repo's `scripts/` before committing.
-
-Tuning knobs live at the top of `scripts/recall_hook.py` (`MAX_CONTEXT` 1800,
-`MIN_MSG_LEN` 20, `STOPWORDS`) and `scripts/recall_aliases.json` (your
-shorthand → canonical terms — extend it as your vocabulary grows).
+  in this repo's `scripts/` before committing (they're separate files).
 
 ## Remove
 
@@ -199,7 +260,9 @@ hermes cron remove <memory-hook-id> <palace-audit-id> <daily-ingest-id>
 
 # 3. Delete the code
 rm -rf ~/.hermes/plugins/fusion-memory
-rm ~/.hermes/scripts/{recall_hook.py,recall_aliases.json,memory_hook.py,memory_capture.py,embed_index.py,audit_prep.py}
+rm ~/.hermes/scripts/{recall_hook.py,recall_aliases.json,memory_hook.py,memory_capture.py,embed_index.py,audit_prep.py,palace_audit_prompt.md}
+# Phase 4 only:
+rm -f ~/.hermes/scripts/{ingest_infrastructure.py,daily_infra_ingest.py,ingest_entities.json}
 
 # 4. Your memories — keep or delete deliberately
 #    ~/.hermes/memory-palace/   (the knowledge; it's a git repo — archive it)
@@ -221,23 +284,37 @@ returns you exactly to stock behavior.
 | Nothing new captured | `hermes cron list` → `memory-hook` last status ok? Log line "another capture run is in progress, skipping" is normal (the lock doing its job). |
 | Stale paths in recall right after an audit | Self-heals on the next capture run (the index refreshes even with no new messages). |
 | `/palace` missing | It was `/memory` before v1.1 — that name collides with a Hermes built-in. Update + restart. |
+| Ingest prints "No git vault…" | Phase 4 not set up, or `INFRA_VAULT` points at a non-repo. Stand up the vault ([vault-sync/](vault-sync/README.md)) or `export INFRA_VAULT=…`. It exits 0 by design — not an error. |
+| A `wing_<technology>` keeps reappearing | That technology is listed under `projects` in `ingest_entities.json` — move it to `topics`. Technologies are rooms, never wings (rule 2b). Tonight's audit dissolves the stray wing. |
+| Palace ballooned overnight | Confirm the ingest is the delta version: `python3 ~/.hermes/scripts/ingest_infrastructure.py` should report a small delta or 0, never hundreds. Check `.ingest_state.json` exists (the dedup marker). |
+| First nightly audit on a brand-new palace | Runs clean (0 findings) and commits — no crash on an empty `wings/`. |
 
 ## Repository layout
 
 ```
 fusion-memory/
-├── plugin.yaml            # manifest (declares hooks + tool)
-├── __init__.py            # register(ctx): bootstrap, hooks, tool, command
-├── scripts/               # reference copies of the pipeline (live in ~/.hermes/scripts/)
-│   ├── recall_hook.py         # hybrid recall (lexical ∪ vector) — single source of truth
-│   ├── recall_aliases.json    # your shorthand → canonical terms
-│   ├── memory_hook.py         # capture: extract → route → file → KG, + contradiction log
-│   ├── memory_capture.py      # raw capture pass
-│   ├── embed_index.py         # incremental vector index (Ollama → sqlite)
-│   └── audit_prep.py          # nightly findings report for the audit agent
+├── plugin.yaml               # manifest (declares hooks + tool)
+├── __init__.py               # register(ctx): bootstrap, hooks, tool, command
+├── scripts/                  # reference copies of the pipeline (live in ~/.hermes/scripts/)
+│   │  # ── core (Phases 1–3) ──
+│   ├── recall_hook.py            # hybrid recall (lexical ∪ vector) — single source of truth
+│   ├── recall_aliases.json       # shorthand → canonical terms (generic template; make it yours)
+│   ├── memory_hook.py            # capture: extract → route → file → KG, + contradiction log
+│   ├── memory_capture.py         # raw capture pass
+│   ├── embed_index.py            # incremental vector index (Ollama → sqlite)
+│   ├── audit_prep.py             # nightly findings report for the audit agent
+│   ├── palace_audit_prompt.md    # the audit agent's instructions (system-agnostic)
+│   │  # ── vault pipeline (Phase 4) ──
+│   ├── ingest_infrastructure.py  # Stage 2: vault git-delta → palace (idempotent, rule-2b)
+│   ├── daily_infra_ingest.py     # cron wrapper for Stage 2
+│   └── ingest_entities.json      # people/projects/topics vocabulary (empty template; make it yours)
+├── vault-sync/               # Stage 1 templates: machines → vault
+│   ├── run-sync.sh               # headless claude -p sweep + deterministic git commit
+│   ├── SYNC-PROMPT.md            # the scan instructions (<host> placeholders — edit these)
+│   └── README.md                 # full two-stage setup + ordering
 ├── docs/
-│   ├── WHY.md                 # the full story + provider comparison
-│   └── plans/                 # the implementation plan this was built from
+│   ├── WHY.md                    # the full story + provider comparison
+│   └── plans/                    # the implementation plan this was built from
 └── README.md
 ```
 
