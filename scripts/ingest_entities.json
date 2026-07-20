@@ -1,0 +1,14 @@
+{
+  "_comment": "Entity vocabulary for the vault ingest. Fill in YOUR people and projects — they own wings. Technologies stay in `topics` (they become rooms under a project's wing, never a wing of their own — RESOLVER rule 2b). Leaving people/projects empty is fine; matched topics still route to wing_general. Env override: INGEST_ENTITIES=/path/to/file.json",
+  "people": [],
+  "projects": [],
+  "topics": [
+    "auth", "graphql", "ci-pipeline", "database", "deployment", "testing",
+    "api", "frontend", "backend", "infrastructure", "security", "billing",
+    "analytics", "docker", "kubernetes", "memory", "knowledge-graph",
+    "moodle", "wordpress", "caddy", "nginx", "ssh", "tunnel", "systemd",
+    "wp", "theme", "woocommerce", "enrolment", "certificates", "courses",
+    "lms", "ai", "llm", "tts", "stt", "content-pipeline", "estate",
+    "domains", "dns"
+  ]
+}

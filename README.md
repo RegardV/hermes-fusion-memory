@@ -62,8 +62,9 @@ Five things, wired through Hermes' plugin API (`register(ctx)`):
 
 3. **Capture, immediately and on schedule.** An `on_session_end` hook fires
    the extraction pipeline the moment a conversation ends; a 30-minute cron
-   is the backstop; a daily 06:00 job ingests the Obsidian infrastructure
-   vault. An LLM distills decisions/facts/discoveries and routes them via
+   is the backstop; an optional daily job delta-ingests an Obsidian
+   infrastructure vault (git-versioned core → palace, deduped, see
+   [vault-sync/](vault-sync/README.md)). An LLM distills decisions/facts/discoveries and routes them via
    `RESOLVER.md` rules into wings (projects/people) → rooms (topics) →
    closets (summaries) + drawers (detail), plus a SQLite knowledge graph.
    One `fcntl` lock serializes every entry point. Conflicting facts on
@@ -158,10 +159,10 @@ hermes cron create --name palace-audit --script audit_prep.py --deliver local "0
 # 6. Restart Hermes (CLI and/or gateway). Bootstrap creates the palace
 #    skeleton on first load and warns in the log if the two jobs are missing.
 
-# OPTIONAL — daily ingest of an Obsidian infrastructure vault. User-specific
-# (needs your own daily_infra_ingest.py + vault path); not required, and the
-# bootstrap does NOT warn if it's absent.
-# hermes cron create --name daily-infrastructure-ingest --script daily_infra_ingest.py --no-agent "0 6 * * *"
+# OPTIONAL — the two-stage infrastructure-vault pipeline (central memory core fed
+# from your machines). Ships as templates + a config; setup in vault-sync/README.md.
+# Configure scripts/ingest_entities.json with your people/projects, then:
+# hermes cron create --name daily-infrastructure-ingest --script daily_infra_ingest.py --no-agent "30 7 * * *"
 ```
 
 No Python dependencies beyond the stdlib. Recommended: `git init` the palace
