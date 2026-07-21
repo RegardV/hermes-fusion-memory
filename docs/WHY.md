@@ -16,7 +16,7 @@ On the other end sits **session search** — every conversation ever, stored ver
 
 Between 1,300 hot tokens and an ever-growing cold transcript archive, there is — out of the box — nothing. Six months of distilled operational knowledge — which server runs which stack, what fixed the printer, why the cache is slow on Mondays — doesn't fit in the curated files and drowns in the transcripts. Worse, nothing *pushes* that knowledge at the agent. A lesson learned in March helps in July only if the July agent thinks to search for it. Mostly it doesn't. It re-derives, re-debugs, re-asks.
 
-Hermes knows this gap exists: its fourth layer is a socket for memory provider plugins — Honcho, Mem0, Supermemory and five others — that prefetch relevant memories per turn and sync conversations out. But only one provider can be active, none is by default, and the sockets mostly lead to cloud APIs and opaque stores. Even the one fully local option (Holographic, a SQLite fact store) shares the interface's blind spot: the provider contract feeds them conversation turns and nothing else — they only ever see chat.
+Hermes knows this gap exists: its fourth layer is a socket for memory provider plugins — Honcho, Mem0, Supermemory and five others — that prefetch relevant memories per turn and sync conversations out. But only one provider can be active, none is by default, and the sockets mostly lead to cloud APIs and opaque stores. Even the local options (Holographic, a bundled SQLite fact store, and — since Hermes 0.19 — a self-hosted Supermemory server) share the interface's blind spot: the provider contract feeds them conversation turns and nothing else — they only ever see chat.
 
 ## What fusion-memory puts in the gap
 
