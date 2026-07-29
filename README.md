@@ -9,7 +9,7 @@ living **playbooks** of repeatable procedures, and heals itself nightly — all
 local, all plain files, no external services.
 
 ```
-you: "why are moodle pages slow after a cache purge?"
+you: "why are app pages slow after a cache purge?"
         │
         ▼  pre_llm_call hook (in-process, ~0.3 s)
         │  injects: 3 matching memory closets + best-matching playbook
@@ -91,7 +91,7 @@ words with it):
 $ echo '{"user_message":"theme styling loads slowly after purging on the lms"}' \
     | python3 ~/.hermes/scripts/recall_hook.py
 {"context": "[recall] No playbook matched this request. ...
-[recall] .../wing_moodle/rooms/.../closet_0001.md: SUMMARY: Moodle cache
+[recall] .../wing_moodle/rooms/.../closet_0001.md: SUMMARY: App cache
 warm-up scripts — the >5s page loads are the cold theme-CSS recompile ..."}
 ```
 
@@ -99,14 +99,14 @@ warm-up scripts — the >5s page loads are the cold theme-CSS recompile ..."}
 
 ```
 /palace                     → Memory palace: 48 wings, 873 closets, 769 drawers. Playbooks: 0.
-/palace search moodle cache → scored hits with file paths + snippets
+/palace search app cache → scored hits with file paths + snippets
 ```
 
 **What a playbook looks like** (illustrative — the agent writes these as
 repeatable procedures come up):
 
 ```markdown
-# Moodle cache warm-up
+# App cache warm-up
 
 **Last verified:** 2026-07-16
 
@@ -114,23 +114,23 @@ repeatable procedures come up):
 Pre-compile theme CSS after a cache purge so first visitors don't eat >5s loads.
 
 ## Steps
-1. ssh sg1, run ~/bin/moodle-warmup.sh <instance>
+1. ssh host1, run ~/bin/app-warmup.sh <instance>
 2. Verify with curl -w '%{time_total}' against the login page.
 
 ## Gotchas
 - Boost Union recompiles per-theme; warm every instance, not just one.
 ```
 
-The next time you say "purge and warm the founders moodle," this file is
+The next time you say "purge and warm the founders app," this file is
 injected with the instruction: *follow it, amend it with anything new before
 finishing.*
 
 **What the agent sees** — the hook appends to your message:
 
 ```
-[recall] Playbook exists: ~/.hermes/playbooks/moodle-cache-warmup.md — read it
+[recall] Playbook exists: ~/.hermes/playbooks/app-cache-warmup.md — read it
 and follow it; amend it with anything new you learn before finishing.
-[recall] ~/.hermes/memory-palace/wings/wing_hermesforge/rooms/moodle/closets/closet_0003.md: ...
+[recall] ~/.hermes/memory-palace/wings/wing_project-a/rooms/app/closets/closet_0003.md: ...
 ```
 
 ## Install — and what each phase unlocks

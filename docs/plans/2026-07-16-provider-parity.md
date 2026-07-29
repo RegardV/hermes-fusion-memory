@@ -38,7 +38,7 @@ n5a ollama setup ───────┴──► n5b embed indexer ──► n
 | n5c | edit `recall_hook.py` | n1 `tokens()`, n5b `embed.db`, Ollama `/api/embeddings` | `recall(message)->str` (unchanged signature, hybrid results) |
 | n6 | bash + git | all above done | repo synced, README updated, pushed |
 
-**Thought-experiment findings (pre-validated):** (a) n1 and n5c edit the same file — serialized by the n1→n5c edge. (b) session-end capture (n2) can race the 30-min cron on the KG watermark — resolved with `flock` in n2. (c) contradiction logging must not fire for multi-valued predicates (`related_to`) — n3 restricts to a functional-predicate allowlist. (d) Ollama on the shared GPU: `nomic-embed-text` is 137M params (~300 MB) — negligible next to qwopus; n5a verifies qwopus still responds after install.
+**Thought-experiment findings (pre-validated):** (a) n1 and n5c edit the same file — serialized by the n1→n5c edge. (b) session-end capture (n2) can race the 30-min cron on the KG watermark — resolved with `flock` in n2. (c) contradiction logging must not fire for multi-valued predicates (`related_to`) — n3 restricts to a functional-predicate allowlist. (d) Ollama on the shared GPU: `nomic-embed-text` is 137M params (~300 MB) — negligible next to the local LLM; n5a verifies the local LLM still responds after install.
 
 ---
 
@@ -58,7 +58,7 @@ n5a ollama setup ───────┴──► n5b embed indexer ──► n
 {
   "icc": ["innercanvas"],
   "innercanvascoaching": ["innercanvas"],
-  "ipy": ["inkypyrus"],
+  "proj": ["project-a"],
   "pmb": ["polymarket", "lotterybot"],
   "polybeta": ["polymarket"],
   "pmm": ["hermes", "xrpl"],
@@ -75,7 +75,7 @@ n5a ollama setup ───────┴──► n5b embed indexer ──► n
   "shop": ["woocommerce", "storefront"],
   "kb": ["vault", "obsidian"],
   "memory": ["palace", "recall"],
-  "forge": ["hermesforge"]
+  "forge": ["project-b"]
 }
 ```
 
@@ -374,7 +374,7 @@ curl -s http://localhost:11434/api/embeddings -d '{"model":"nomic-embed-text","p
 # Expected: 768
 ```
 
-- [ ] **Step 4: Verify qwopus is unaffected** — `curl -s --max-time 5 http://localhost:8000/v1/models | head -c 80` still returns the model list (GPU contention check; nomic-embed-text may also run CPU-only — either is fine).
+- [ ] **Step 4: Verify the local LLM is unaffected** — `curl -s --max-time 5 http://localhost:8000/v1/models | head -c 80` still returns the model list (GPU contention check; nomic-embed-text may also run CPU-only — either is fine).
 
 ---
 

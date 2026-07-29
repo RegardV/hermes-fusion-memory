@@ -13,6 +13,7 @@ import importlib.util as _ilu
 import json
 import os
 import re
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -34,6 +35,9 @@ except (OSError, json.JSONDecodeError):
 
 MAX_CONTEXT = 1800  # chars injected per turn, keep the tax small
 MIN_MSG_LEN = 20    # skip smalltalk
+KG_DB = MEMO_DIR / "kg.db"
+MAX_GRAPH_CHARS = 400  # sub-budget for graph edges inside MAX_CONTEXT
+MAX_EDGES = 5
 
 
 def tokens(text: str) -> set:
@@ -82,6 +86,46 @@ def _embed_mod():
 def _embed_ok() -> bool:
     m = _embed_mod()
     return bool(m and m.embed("ping", timeout=3))
+
+
+def graph_edges(toks: set) -> list:
+    """1-hop open edges whose subject matches a query token.
+
+    This is what makes recall graph-grounded rather than similarity-only:
+    closets answer "what did we write about this", edges answer "what is this
+    connected to". Degrades silently — same contract as the vector path.
+    """
+    if not KG_DB.exists() or not toks:
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{KG_DB}?mode=ro", uri=True)
+        try:
+            aliases = dict(conn.execute(
+                "SELECT alias, canonical FROM entity_aliases"))
+        except sqlite3.Error:
+            aliases = {}  # pre-migration palace
+        wanted = set(toks) | {aliases[t] for t in toks if t in aliases}
+        scored = []
+        for s, p, o in conn.execute(
+                "SELECT subject, predicate, object FROM triples "
+                "WHERE valid_until IS NULL"):
+            # Word-set intersection, not substring: substring matching let the
+            # query token "use" hit the subject "User" and outrank "Qwen LLM".
+            hits = len(wanted & tokens(s))
+            if hits:
+                scored.append((hits, f"[graph] {s} -[{p}]-> {o}"))
+        conn.close()
+    except sqlite3.Error:
+        return []
+    out, used = [], 0
+    for _h, line in sorted(scored, key=lambda x: -x[0]):
+        if line in out:
+            continue
+        if used + len(line) > MAX_GRAPH_CHARS or len(out) >= MAX_EDGES:
+            break
+        out.append(line)
+        used += len(line)
+    return out
 
 
 def first_line(p: Path) -> str:
@@ -136,7 +180,10 @@ def recall(message: str) -> str:
     for s, p, snip in mem_hits:
         parts.append(f"[recall] {p}: {snip}")
 
-    if not mem_hits and not pb_hits:
+    edges = graph_edges(toks)
+    parts.extend(edges)
+
+    if not mem_hits and not pb_hits and not edges:
         return ""
     return "\n".join(parts)[:MAX_CONTEXT]
 
@@ -157,15 +204,30 @@ def main():
 def self_test():
     assert "playbook" in tokens("How do we build playbooks?")
     assert "the" not in tokens("the quick fox")
-    out = recall("moodle cache warm-up on sg1 hermesforge")
+    # Content-agnostic: a shipped plugin must not assert against whatever
+    # happens to be in this install's palace.
+    out = recall("cache warm-up on the staging host")
     assert out == "" or "[recall]" in out
     short = recall("ok")
     assert short == ""
     assert "palace" in tokens("search my memory store"), "alias expansion (json)"
     assert "deploy" in tokens("push the site live"), "synonym expansion"
+
+    # Graph expansion: budgets hold, unknown entities yield nothing, and a
+    # missing/legacy kg.db degrades silently rather than raising.
+    assert graph_edges(set()) == []
+    assert graph_edges({"zzzznotarealentity"}) == []
+    # Substring bleed regression: "use" must not match the subject "User".
+    assert not any("] User " in e for e in graph_edges({"use"})), "substring bleed"
+    edges = graph_edges(tokens("which port does the media container run on"))
+    assert all(e.startswith("[graph] ") for e in edges), edges
+    assert len(edges) <= MAX_EDGES, edges
+    assert sum(len(e) for e in edges) <= MAX_GRAPH_CHARS, edges
     if _embed_ok():
-        hybrid = recall("theme styling loads slowly after purging on the lms")
-        assert "[recall]" in hybrid, "vector fallback finds moodle cache closet"
+        # Vector path must return a well-formed result or nothing — asserting a
+        # hit would depend on this install's palace contents.
+        hybrid = recall("theme styling loads slowly after purging the cache")
+        assert hybrid == "" or "[recall]" in hybrid, "vector path malformed"
     print("self-test OK")
 
 

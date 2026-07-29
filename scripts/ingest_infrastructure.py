@@ -26,6 +26,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -86,6 +87,7 @@ class Memory:
     summary: str
     verbatim: str
     confidence: str = "★★★★"
+    source: str = ""  # provenance: vault file this paragraph came from
     entities: dict = field(default_factory=lambda: {"people": [], "projects": [], "topics": []})
 
 # ──────────────────────────────────────────────────────────────
@@ -175,6 +177,7 @@ def write_closet(memory: Memory, wing: str, room: str):
         f"TYPE: {memory.hall}\n"
         f"SUMMARY: {memory.summary}\n"
         f"CONFIDENCE: {memory.confidence}\n"
+        f"SOURCE: {memory.source or '-'}\n"
         f"PEOPLE: {', '.join(memory.entities.get('people', [])) or '-'}\n"
         f"PROJECTS: {', '.join(memory.entities.get('projects', [])) or '-'}\n"
     )
@@ -191,28 +194,30 @@ def write_drawer(memory: Memory, wing: str, room: str):
         f"_Ingested from infrastructure vault_\n"
     )
 
-def add_kg_triples(memory: Memory, kg_path: Path):
-    conn = sqlite3.connect(str(kg_path))
-    c = conn.cursor()
-    c.execute("""CREATE TABLE IF NOT EXISTS triples (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT NOT NULL,
-        predicate TEXT NOT NULL, object TEXT NOT NULL, valid_from TEXT,
-        valid_until TEXT, created_at TEXT DEFAULT (datetime('now')))""")
+def _knowledge_graph(kg_path: Path):
+    """The one KG implementation — schema, provenance and contradiction
+    detection all live in memory_hook.KnowledgeGraph."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from memory_hook import KnowledgeGraph
+    return KnowledgeGraph(kg_path)
+
+
+def add_kg_triples(memory: Memory, kg_path: Path, run_id: str = ""):
+    """Write only real relations.
+
+    This used to also mint (project, <hall>, summary[:100]) and
+    ("general", <hall>, summary[:100]). Those were 81% of the graph (4,187 of
+    5,151 rows on 2026-07-29), used a hall name as the predicate and a truncated
+    markdown fragment as the object, and were purged. The text they truncated
+    already lives verbatim in the closet and drawer written beside them.
+    See docs/plans/2026-07-29-memory-fixes-design.md.
+    """
+    kg = _knowledge_graph(kg_path)
     today = datetime.now().strftime("%Y-%m-%d")
-    people = memory.entities.get("people", [])
-    projects = memory.entities.get("projects", [])
-    for person in people:
-        for project in projects:
-            c.execute("INSERT INTO triples (subject, predicate, object, valid_from) VALUES (?,?,?,?)",
-                      (person, "works_on", project, today))
-    for project in projects:
-        c.execute("INSERT INTO triples (subject, predicate, object, valid_from) VALUES (?,?,?,?)",
-                  (project, memory.hall, memory.summary[:100], today))
-    if not people and not projects:
-        c.execute("INSERT INTO triples (subject, predicate, object, valid_from) VALUES (?,?,?,?)",
-                  ("general", memory.hall, memory.summary[:100], today))
-    conn.commit()
-    conn.close()
+    for person in memory.entities.get("people", []):
+        for project in memory.entities.get("projects", []):
+            kg.add_triple(person, "works_on", project, valid_from=today,
+                          source_path=memory.source, run_id=run_id)
 
 # ──────────────────────────────────────────────────────────────
 # Vault git delta
@@ -285,6 +290,7 @@ def ingest(dry_run: bool = False, since: Optional[str] = None):
             files = all_md_files()
 
     added = 0
+    run_id = f"ingest_infrastructure:{datetime.now():%Y-%m-%dT%H:%M:%S}"
     for filepath in files:
         for para in paragraphs_of(filepath):
             h = phash(para)
@@ -301,11 +307,12 @@ def ingest(dry_run: bool = False, since: Optional[str] = None):
             wing = pick_wing(entities)
             room = topic if entities["topics"] else f"hall_{hall}"
             mem = Memory(topic=topic, hall=hall, wing=wing, room=room,
-                         summary=compress(para)[:300], verbatim=para, entities=entities)
+                         summary=compress(para)[:300], verbatim=para,
+                         source=str(filepath), entities=entities)
             if not dry_run:
                 write_closet(mem, wing, room)
                 write_drawer(mem, wing, room)
-                add_kg_triples(mem, KG_DB)
+                add_kg_triples(mem, KG_DB, run_id)
             added += 1
             print(f"  + {wing}/rooms/{room}: {compress(para)[:64]}")
 

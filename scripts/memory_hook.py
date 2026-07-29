@@ -47,6 +47,7 @@ class Memory:
     summary: str
     verbatim: str
     confidence: str = "★★★★"
+    source: str = ""  # provenance: where this claim came from
     entities: dict = field(default_factory=lambda: {"people": [], "projects": [], "topics": []})
 
 # ──────────────────────────────────────────────────────────────
@@ -55,8 +56,17 @@ class Memory:
 
 # Predicates where one subject should have ONE current value; anything else
 # (related_to, mentions, ...) is multi-valued and never a contradiction.
-FUNCTIONAL_PREDICATES = {"runs_on", "located_at", "uses_port", "hosted_on",
-                         "status", "owned_by", "deployed_to", "version"}
+FUNCTIONAL_PREDICATES = {
+    "runs_on", "located_at", "uses_port", "hosted_on", "status", "owned_by",
+    "deployed_to", "version",
+    # Added 2026-07-29 from the measured post-purge vocabulary: infra/config
+    # predicates that carry exactly one current value per subject.
+    "runs_on_port", "server_port", "lives_on", "served_by", "stored_at",
+    "stored_in", "is_located_in", "is_role", "is_enabled", "held_by",
+    "default_value", "uses_model", "uses_provider", "uses_theme",
+    "uses_database", "uses_gateway", "uses_tunnel",
+    "admin_user", "admin_password", "has_admin_user", "has_admin_password",
+}
 
 class KnowledgeGraph:
     def __init__(self, db_path: Path):
@@ -74,7 +84,9 @@ class KnowledgeGraph:
                 object TEXT NOT NULL,
                 valid_from TEXT,
                 valid_until TEXT,
-                created_at TEXT DEFAULT (datetime('now'))
+                created_at TEXT DEFAULT (datetime('now')),
+                source_path TEXT,
+                run_id TEXT
             )
         """)
         c.execute("CREATE INDEX IF NOT EXISTS idx_subject ON triples(subject)")
@@ -98,7 +110,9 @@ class KnowledgeGraph:
 
     def add_triple(self, subject: str, predicate: str, obj: str,
                    valid_from: Optional[str] = None,
-                   contradictions_log: Optional[Path] = None):
+                   contradictions_log: Optional[Path] = None,
+                   source_path: Optional[str] = None,
+                   run_id: Optional[str] = None):
         log = contradictions_log or CONTRADICTIONS_LOG
         conn = sqlite3.connect(str(self.path))
         c = conn.cursor()
@@ -114,8 +128,11 @@ class KnowledgeGraph:
                         f"existing `{old_obj}` (since {old_from}) vs new `{obj}` "
                         f"— unresolved\n")
         c.execute(
-            "INSERT INTO triples (subject, predicate, object, valid_from) VALUES (?, ?, ?, ?)",
-            (subject, predicate, obj, valid_from or datetime.now().strftime("%Y-%m-%d")),
+            "INSERT INTO triples (subject, predicate, object, valid_from, "
+            "source_path, run_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (subject, predicate, obj,
+             valid_from or datetime.now().strftime("%Y-%m-%d"),
+             source_path, run_id),
         )
         conn.commit()
         conn.close()
@@ -168,10 +185,15 @@ def get_closet_path(wing: str, room: str) -> Path:
     return get_room_path(wing, room) / "closets"
 
 # ──────────────────────────────────────────────────────────────
-# LLM extraction (local qwopus via :8000 proxy)
+# LLM extraction (any OpenAI-compatible endpoint; defaults to a local one)
 # ──────────────────────────────────────────────────────────────
 
-LLM_URL = "http://localhost:8000/v1/chat/completions"
+# Endpoint and model are config, not code — a local llama.cpp ignores the model
+# field entirely, but naming it wrong is the same config-drift class that broke
+# the cron spend guard. Override per install.
+LLM_URL = os.environ.get("MEMORY_LLM_URL",
+                         "http://localhost:8000/v1/chat/completions")
+LLM_MODEL = os.environ.get("MEMORY_LLM_MODEL", "local-model")
 HALLS = {"facts", "preferences", "events", "discoveries", "advice"}
 
 EXTRACT_PROMPT = """You extract durable facts from a chat log for a personal knowledge graph.
@@ -182,11 +204,14 @@ Rules:
 - Each fact becomes one entry:
   type: one of facts|preferences|events|discoveries|advice
   topic: 1-2 lowercase words
-  project: the business or code project the fact belongs to (e.g. afrecosoil, ptylaunchpad, hermesforge, founders, realandworks, inkypyrus, hermes, katbot), or null. NEVER a technology: moodle, wordpress, docker, kubernetes, ssh, dns and similar are topics, not projects — put those in "topic" and name the project they serve, or null if unknown.
+  project: the business or code project the fact belongs to__PROJECT_EXAMPLES__, or null. NEVER a technology: moodle, wordpress, docker, kubernetes, ssh, dns and similar are topics, not projects — put those in "topic" and name the project they serve, or null if unknown.
   person: person's first name the fact is about, or null
   summary: the fact in <= 20 words, self-contained
   triples: 1-3 of {"s": short entity, "p": snake_case verb <= 3 words, "o": concrete value <= 12 words}
 - Triples are atomic: "o" is a value or short phrase, NEVER a sentence fragment of chat.
+- NEVER record a credential value: passwords, API keys, tokens, secrets, private keys.
+  Record that one exists and where it lives ("admin password stored in ~/.hermes/.env"),
+  never the value itself.
 - When in doubt, leave it out.
 
 Reply with ONLY a JSON array of entries. Reply [] if nothing qualifies.
@@ -194,11 +219,27 @@ Reply with ONLY a JSON array of entries. Reply [] if nothing qualifies.
 Chat log:
 """
 
+def _project_examples() -> str:
+    """Project names are DATA, not code — read from the same entity vocabulary
+    the vault ingester uses, so the shipped plugin carries none and every
+    install gets its own. Empty file => the prompt simply has no examples."""
+    path = Path(os.environ.get("INGEST_ENTITIES",
+                               HERMES / "scripts" / "ingest_entities.json"))
+    try:
+        names = [str(p) for p in (json.loads(path.read_text()).get("projects") or [])]
+    except (OSError, ValueError, AttributeError):
+        names = []
+    return f" (e.g. {', '.join(names[:8])})" if names else ""
+
+
+EXTRACT_PROMPT = EXTRACT_PROMPT.replace("__PROJECT_EXAMPLES__", _project_examples())
+
+
 def llm_extract(chat_text: str) -> Optional[list]:
     """Ask the local model for atomic fact entries. None = LLM failed (retry later)."""
     import urllib.request
     body = json.dumps({
-        "model": "qwopus-3.6",
+        "model": LLM_MODEL,
         "messages": [{"role": "user", "content": EXTRACT_PROMPT + chat_text}],
         "temperature": 0.2,
         "top_p": 0.8,
@@ -222,14 +263,49 @@ def llm_extract(chat_text: str) -> Optional[list]:
         return None
     return [e for e in entries if _valid_entry(e)]
 
+# Belt-and-braces to the prompt rule above: the model is asked not to emit
+# credentials, and anything that slips through is scrubbed before it is written.
+# Palace files are git-tracked, so a leaked secret is a leak into history.
+_SECRET_TOKEN = re.compile(
+    r"\b(?:ak_[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}"
+    r"|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}"
+    r"|xai-[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_.-]{10,}"
+    # Generic vendor-prefixed key: a short prefix then a long opaque blob.
+    # Deliberately broad — a missed key is a leak, a false positive is a
+    # redacted word. The xai- keys below were missed by prefix-only matching.
+    r"|[A-Za-z]{2,8}[-_][A-Za-z0-9]{32,}"
+    # Bare 32+ hex: Moodle/WordPress service tokens and generated passwords.
+    # Costs us full-length git SHAs, which is an acceptable trade.
+    r"|[0-9a-f]{32,})\b")
+_SECRET_ASSIGN = re.compile(
+    r"\b(password|passwd|secret|api[_ ]?key|access[_ ]?token|bearer)\b"
+    r"\s*(?:is|=|:)\s*(\S{6,})", re.I)
+_SECRET_PREDICATE = re.compile(
+    r"(password|passwd|secret|api[_ ]?key|access[_ ]?token|private[_ ]?key)", re.I)
+REDACTED = "<redacted>"
+
+
+def scrub(text: str) -> str:
+    """Strip credential values while keeping the surrounding fact readable."""
+    out = _SECRET_TOKEN.sub(REDACTED, str(text))
+    return _SECRET_ASSIGN.sub(lambda m: f"{m.group(1)}: {REDACTED}", out)
+
+
 def _valid_entry(e) -> bool:
     if not isinstance(e, dict) or e.get("type") not in HALLS or not e.get("summary"):
         return False
-    e["triples"] = [
-        t for t in (e.get("triples") or [])
-        if isinstance(t, dict) and t.get("s") and t.get("p") and t.get("o")
-        and len(str(t["s"])) <= 60 and len(str(t["p"])) <= 40 and len(str(t["o"])) <= 120
-    ]
+    e["summary"] = scrub(e["summary"])
+    kept = []
+    for t in (e.get("triples") or []):
+        if not (isinstance(t, dict) and t.get("s") and t.get("p") and t.get("o")):
+            continue
+        if not (len(str(t["s"])) <= 60 and len(str(t["p"])) <= 40
+                and len(str(t["o"])) <= 120):
+            continue
+        # A credential-named predicate means the object IS the secret.
+        t["o"] = REDACTED if _SECRET_PREDICATE.search(str(t["p"])) else scrub(t["o"])
+        kept.append(t)
+    e["triples"] = kept
     return True
 
 def _entry_to_memory(e: dict) -> Memory:
@@ -263,6 +339,7 @@ TOPIC: {memory.topic}
 TYPE: {memory.hall}
 SUMMARY: {memory.summary}
 CONFIDENCE: {memory.confidence}
+SOURCE: {memory.source or "-"}
 PEOPLE: {", ".join(memory.entities.get("people", [])) or "-"}
 PROJECTS: {", ".join(memory.entities.get("projects", [])) or "-"}
 """
@@ -276,7 +353,27 @@ def update_home_md(new_memories: list):
     content = HOME_MD.read_text()
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     content = re.sub(r"- ?Last ingest:.*?\n", f"- Last ingest: {now}\n", content)
+    content = _refresh_wings_section(content)
     HOME_MD.write_text(content)
+
+
+def _refresh_wings_section(content: str) -> str:
+    """Rewrite the ## Wings list from the wings actually on disk."""
+    wings_dir = MEMO_DIR / "wings"
+    if not wings_dir.is_dir():
+        return content
+    lines = []
+    for wing in sorted(p for p in wings_dir.iterdir() if p.is_dir()):
+        rooms = sorted(p.name for p in (wing / "rooms").glob("*") if p.is_dir())
+        suffix = f" — {', '.join(rooms)}" if rooms else ""
+        lines.append(f"- **{wing.name}/**{suffix}")
+    return re.sub(
+        r"(## Wings\n\n).*?\n+---",
+        lambda m: m.group(1) + "\n".join(lines) + "\n\n---",
+        content,
+        count=1,
+        flags=re.DOTALL,
+    )
 
 def _init_home_md():
     """Create initial HOME.md if it doesn't exist."""
@@ -431,7 +528,8 @@ def run_hook(dry_run: bool = False):
         except Exception as e:
             print(f"embed index update skipped: {e}")
     ensure_dir(MEMO_DIR / "wings")
-    _init_home_md()
+    if not HOME_MD.exists():
+        _init_home_md()
     init_resolver_md()
 
     kg = KnowledgeGraph(KG_DB)
@@ -451,10 +549,14 @@ def run_hook(dry_run: bool = False):
         return  # nothing durable in the new messages
 
     today = datetime.now().strftime("%Y-%m-%d")
+    # Provenance: which run wrote this, and which transcript slice it came from.
+    run_id = f"memory_hook:{datetime.now():%Y-%m-%dT%H:%M:%S}"
+    source = f"session:{watermark + 1}-{max_id}"
     added = 0
     print(f"Capturing {len(entries)} fact(s) from {len(messages)} new message(s):")
     for e in entries:
         memory = _entry_to_memory(e)
+        memory.source = source
         print(f"  [{memory.hall}] {memory.wing}/{memory.room}: {memory.summary}")
         for t in e["triples"]:
             print(f"    ({t['s']}) -[{t['p']}]-> ({t['o']})")
@@ -464,7 +566,8 @@ def run_hook(dry_run: bool = False):
             for t in e["triples"]:
                 s, p, o = str(t["s"]), str(t["p"]), str(t["o"])
                 if not kg.check_fact(s, p, o):
-                    kg.add_triple(s, p, o, valid_from=today)
+                    kg.add_triple(s, p, o, valid_from=today,
+                                  source_path=source, run_id=run_id)
                     added += 1
 
     if not dry_run:
