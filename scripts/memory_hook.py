@@ -190,10 +190,36 @@ def get_closet_path(wing: str, room: str) -> Path:
 
 # Endpoint and model are config, not code — a local llama.cpp ignores the model
 # field entirely, but naming it wrong is the same config-drift class that broke
-# the cron spend guard. Override per install.
-LLM_URL = os.environ.get("MEMORY_LLM_URL",
-                         "http://localhost:8000/v1/chat/completions")
-LLM_MODEL = os.environ.get("MEMORY_LLM_MODEL", "local-model")
+# the cron spend guard. Override per install in memory_llm.json next to this
+# script (user data: updates never overwrite it). Env vars still win, but Hermes
+# cron scripts get a scrubbed environment where ~/.hermes/.env values do not
+# arrive — so the file, not .env, is what reaches the hourly capture.
+# Servers that route by model name (llama-swap, vLLM, any hosted API) reject a wrong
+# model with 404 — set "model" to an id from the server's /v1/models. Reasoning
+# models spend max_tokens on hidden thinking first; raise it, or turn thinking off
+# via "extra" (merged into the request body), e.g. for Qwen3 on llama.cpp:
+#   "extra": {"chat_template_kwargs": {"enable_thinking": false}}
+LLM_DEFAULTS = {"url": "http://localhost:8000/v1/chat/completions", "model": "local-model",
+                "max_tokens": 4000, "extra": {}}
+LLM_SETTINGS_FILE = Path(__file__).with_name("memory_llm.json")
+
+
+def llm_settings(path: Path = LLM_SETTINGS_FILE, env=os.environ) -> dict:
+    """url/model/max_tokens/extra: env var > memory_llm.json > default. A broken file is reported."""
+    cfg = {}
+    if path.exists():
+        try:
+            cfg = json.loads(path.read_text())
+        except (OSError, ValueError) as e:
+            print(f"memory_llm.json unreadable ({e}); using defaults", file=sys.stderr)
+    out = {k: cfg.get(k) or v for k, v in LLM_DEFAULTS.items()}
+    out["url"] = env.get("MEMORY_LLM_URL") or out["url"]
+    out["model"] = env.get("MEMORY_LLM_MODEL") or out["model"]
+    return out
+
+
+LLM = llm_settings()
+LLM_URL, LLM_MODEL = LLM["url"], LLM["model"]
 HALLS = {"facts", "preferences", "events", "discoveries", "advice"}
 
 EXTRACT_PROMPT = """You extract durable facts from a chat log for a personal knowledge graph.
@@ -243,15 +269,21 @@ def llm_extract(chat_text: str) -> Optional[list]:
         "messages": [{"role": "user", "content": EXTRACT_PROMPT + chat_text}],
         "temperature": 0.2,
         "top_p": 0.8,
-        "max_tokens": 1500,
+        "max_tokens": LLM["max_tokens"],
+        **LLM["extra"],
     }).encode()
     req = urllib.request.Request(LLM_URL, data=body, headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
-            content = json.loads(resp.read())["choices"][0]["message"]["content"]
+            choice = json.loads(resp.read())["choices"][0]
     except Exception as e:
-        print(f"LLM unavailable, will retry next run: {e}")
+        print(f"LLM unavailable at {LLM_URL} (model {LLM_MODEL}), will retry next run: {e}")
         return None
+    if choice.get("finish_reason") == "length":
+        print(f"LLM reply hit max_tokens ({LLM['max_tokens']}) before finishing — raise max_tokens "
+              "or turn thinking off in memory_llm.json; will retry next run.")
+        return None
+    content = choice["message"].get("content") or ""
     start, end = content.find("["), content.rfind("]")
     if start == -1 or end <= start:
         print("LLM reply had no JSON array, will retry next run.")

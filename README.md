@@ -162,15 +162,31 @@ python3 ~/.hermes/scripts/audit_prep.py --self-test
 for t in ~/.hermes/scripts/test_*.py; do python3 "$t"; done
 ```
 
-**Capture needs an LLM.** Extraction calls any OpenAI-compatible endpoint, by default
-`http://localhost:8000/v1/chat/completions`. If yours lives elsewhere, set it in
-`~/.hermes/.env` (Hermes passes it to cron scripts and hooks) — never edit the URL into
-`memory_hook.py`, the next update overwrites it:
+**Capture needs an LLM — point it at yours.** Extraction calls any OpenAI-compatible
+endpoint. Set it in `~/.hermes/scripts/memory_llm.json` (user data: updates never
+overwrite it — and never edit the URL into `memory_hook.py`, they do overwrite that):
 
-```bash
-MEMORY_LLM_URL=http://localhost:7999/v1/chat/completions
-MEMORY_LLM_MODEL=your-model-name     # a local llama.cpp ignores it
+```json
+{
+  "url": "http://localhost:8000/v1/chat/completions",
+  "model": "your-model-id",
+  "max_tokens": 4000,
+  "extra": {"chat_template_kwargs": {"enable_thinking": false}}
+}
 ```
+
+- **`model`** must be an id your server lists — `curl -s localhost:8000/v1/models`.
+  A bare llama.cpp ignores it, but anything that routes by name (llama-swap, vLLM,
+  hosted APIs) answers a wrong one with **404**, and capture silently stops.
+- **`extra`** is merged into the request body. The example turns off Qwen3-style
+  thinking: a reasoning model otherwise spends `max_tokens` thinking, the JSON reply
+  gets cut off, and capture logs *"hit max_tokens"*. Leave it `{}` for other models.
+- Then prove it: `hermes cron run <memory-hook id>` and read the newest file in
+  `~/.hermes/cron/output/<id>/` — you want *"Capturing N fact(s)"*, not *"LLM unavailable"*.
+
+`MEMORY_LLM_URL` / `MEMORY_LLM_MODEL` env vars override the file for manual runs, but
+**don't rely on `~/.hermes/.env` for them**: Hermes runs cron scripts with a scrubbed
+environment, and `.env` values do not reach the hourly capture.
 
 On first load, bootstrap creates the palace skeleton — `~/.hermes/memory-palace/`
 with `HOME.md` (front door) + `RESOLVER.md` (routing rules) — and `~/.hermes/playbooks/`.
@@ -249,10 +265,10 @@ shipped copies are placeholders):
 |---|---|---|
 | `~/.hermes/scripts/ingest_entities.json` | empty people/projects + generic tech `topics` | your people & projects (they own wings); keep technologies in `topics` — they become rooms, never wings (rule 2b) |
 | `~/.hermes/scripts/recall_aliases.json` | generic synonyms (`deploy`, `wp`, …) | your shorthand — `"icc": ["innercanvas"]`, `"k8s": ["kubernetes"]` |
+| `~/.hermes/scripts/memory_llm.json` | `localhost:8000`, `local-model` | your capture LLM's URL, model id, token budget, extra request fields (Phase 1) |
 | `vault-sync/SYNC-PROMPT.md` | `<host>` placeholders | your real hostnames + per-host spot-checks |
 
-Paths honor `HERMES_HOME` and `INFRA_VAULT` env overrides; the capture LLM honors
-`MEMORY_LLM_URL` and `MEMORY_LLM_MODEL` (see Phase 1). Recall tuning knobs are
+Paths honor `HERMES_HOME` and `INFRA_VAULT` env overrides. Recall tuning knobs are
 at the top of `scripts/recall_hook.py` (`MAX_CONTEXT` 1800, `MIN_MSG_LEN` 20,
 `STOPWORDS`).
 
@@ -276,7 +292,7 @@ turn in the CLI and every gateway platform. What's worth doing:
 ```bash
 cd ~/.hermes/plugins/fusion-memory && git pull
 
-# Code only — the two JSON files hold YOUR data and must not be overwritten
+# Code only — the JSON files (entities, aliases, memory_llm) hold YOUR data; don't overwrite them
 cd scripts && cp *.py palace_audit_prompt.md ~/.hermes/scripts/
 
 # The audit prompt is copied into the cron job when it is created, so push the new one
@@ -299,6 +315,16 @@ git add -A && git commit -qm "dedupe"
 python3 ~/.hermes/scripts/audit_prep.py | grep -A6 "Core memory"   # any full MEMORY.md/USER.md?
 ```
 
+**New in 1.2 — create the capture settings file once** (updates copy code only, so it is
+not created for you), then fill it in as in Phase 1:
+
+```bash
+[ -f ~/.hermes/scripts/memory_llm.json ] || \
+  cp ~/.hermes/plugins/fusion-memory/scripts/memory_llm.json ~/.hermes/scripts/
+```
+
+1.1 hard-coded `max_tokens: 1500`; 1.2 defaults to 4000 and reports truncation plainly.
+
 Also from 1.1: `memory_hook.py` numbered new closets *count + 1*, which overwrites the
 newest closet in any room where one was deleted. 1.2 uses *max + 1* — update before
 deduping a live palace.
@@ -314,7 +340,7 @@ hermes cron remove <memory-hook-id> <palace-audit-id> <daily-ingest-id>
 
 # 3. Delete the code
 rm -rf ~/.hermes/plugins/fusion-memory
-rm ~/.hermes/scripts/{recall_hook.py,recall_aliases.json,memory_hook.py,memory_capture.py,embed_index.py,audit_prep.py,palace_audit_prompt.md}
+rm ~/.hermes/scripts/{recall_hook.py,recall_aliases.json,memory_hook.py,memory_capture.py,embed_index.py,audit_prep.py,palace_audit_prompt.md,memory_llm.json}
 # Phase 4 only:
 rm -f ~/.hermes/scripts/{ingest_infrastructure.py,daily_infra_ingest.py,ingest_entities.json}
 
@@ -344,7 +370,8 @@ returns you exactly to stock behavior.
 | First nightly audit on a brand-new palace | Runs clean (0 findings) and commits — no crash on an empty `wings/`. |
 | Agent stopped saving new memories / memory tool errors about the limit | Core `MEMORY.md` or `USER.md` is full. `python3 ~/.hermes/scripts/audit_prep.py \| grep -A6 "Core memory"` lists them (root and profiles). Move project/infra detail into closets, keep the file a `§`-separated list under ~60% of its limit. The nightly audit does this too. |
 | Recall shows the same note twice | Duplicates. `audit_prep.py --dedupe` previews, `--dedupe --apply` removes (snapshot first) — see *Update an existing install*. |
-| Capture writes nothing, extraction errors in the log | The capture LLM isn't at the default URL. Set `MEMORY_LLM_URL` in `~/.hermes/.env` (Phase 1). |
+| Capture writes nothing: *"LLM unavailable … 404"* | Wrong `model` (or URL) for your server — compare `memory_llm.json` with `curl -s <host>/v1/models` (Phase 1). Capture retries every run and never advances past unread messages, so nothing is lost once fixed. |
+| Capture writes nothing: *"hit max_tokens"* or *"not valid JSON"* | A reasoning model used the budget thinking. Set `"extra": {"chat_template_kwargs": {"enable_thinking": false}}` or raise `max_tokens` in `memory_llm.json`. |
 
 ## Repository layout
 
@@ -357,6 +384,7 @@ fusion-memory/
 │   ├── recall_hook.py            # hybrid recall (lexical ∪ vector) — single source of truth
 │   ├── recall_aliases.json       # shorthand → canonical terms (generic template; make it yours)
 │   ├── memory_hook.py            # capture: extract → route → file → KG, + contradiction log
+│   ├── memory_llm.json           # capture LLM url/model/max_tokens/extra (template; make it yours)
 │   ├── memory_capture.py         # raw capture pass
 │   ├── embed_index.py            # incremental vector index (Ollama → sqlite)
 │   ├── audit_prep.py             # nightly findings report (deterministic) + --dedupe + --self-test
