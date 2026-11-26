@@ -71,12 +71,19 @@ Five things, wired through Hermes' plugin API (`register(ctx)`):
    functional predicates ("runs_on port 8787" vs "port 9999") are logged to
    `contradictions.md` instead of silently coexisting.
 
-4. **Nightly self-healing.** A 03:00 `palace-audit` agent resolves logged
-   contradictions (including closing the losing knowledge-graph triple),
-   archives playbooks stale >90 days, merges duplicate closets, deletes
-   empty wings, and dissolves misrouted technology-named wings (rule 2b:
-   technologies are rooms, never wings). The palace is a git repository and
-   the audit snapshots before/after — any bad night is one `git revert` away.
+4. **Nightly self-healing.** `audit_prep.py` finds problems **deterministically**
+   (no LLM): logged contradictions, playbooks stale >90 days, exact-duplicate
+   notes, same-summary closets, empty wings, and core `MEMORY.md`/`USER.md`
+   files at ≥90% of their char limit (root and every profile) — at the limit
+   Hermes' memory tool silently refuses new saves. A 03:00 `palace-audit` agent
+   then acts on that report: exact duplicates are removed by the script
+   (`audit_prep.py --dedupe --apply`, oldest copy kept), never judged by the
+   model; the agent resolves contradictions (including closing the losing
+   knowledge-graph triple), merges up to 10 same-summary groups, archives stale
+   playbooks, trims full core memory into closets, deletes empty wings, and
+   dissolves misrouted technology-named wings (rule 2b: technologies are rooms,
+   never wings). The palace is a git repository and the audit snapshots
+   before/after — any bad night is one `git revert` away.
 
 5. **On-demand access** — a `memory_search` tool for the agent mid-task, and
    a `/palace` slash command for you, in the CLI and every gateway platform.
@@ -149,6 +156,20 @@ cp ~/.hermes/plugins/fusion-memory/scripts/* ~/.hermes/scripts/
 
 # Enable (standalone Hermes plugins are opt-in), then restart Hermes (CLI and/or gateway)
 hermes plugins enable fusion-memory
+
+# Verify the pipeline (stdlib only, no LLM, no network)
+python3 ~/.hermes/scripts/audit_prep.py --self-test
+for t in ~/.hermes/scripts/test_*.py; do python3 "$t"; done
+```
+
+**Capture needs an LLM.** Extraction calls any OpenAI-compatible endpoint, by default
+`http://localhost:8000/v1/chat/completions`. If yours lives elsewhere, set it in
+`~/.hermes/.env` (Hermes passes it to cron scripts and hooks) — never edit the URL into
+`memory_hook.py`, the next update overwrites it:
+
+```bash
+MEMORY_LLM_URL=http://localhost:7999/v1/chat/completions
+MEMORY_LLM_MODEL=your-model-name     # a local llama.cpp ignores it
 ```
 
 On first load, bootstrap creates the palace skeleton — `~/.hermes/memory-palace/`
@@ -230,7 +251,8 @@ shipped copies are placeholders):
 | `~/.hermes/scripts/recall_aliases.json` | generic synonyms (`deploy`, `wp`, …) | your shorthand — `"icc": ["innercanvas"]`, `"k8s": ["kubernetes"]` |
 | `vault-sync/SYNC-PROMPT.md` | `<host>` placeholders | your real hostnames + per-host spot-checks |
 
-Paths honor `HERMES_HOME` and `INFRA_VAULT` env overrides. Recall tuning knobs are
+Paths honor `HERMES_HOME` and `INFRA_VAULT` env overrides; the capture LLM honors
+`MEMORY_LLM_URL` and `MEMORY_LLM_MODEL` (see Phase 1). Recall tuning knobs are
 at the top of `scripts/recall_hook.py` (`MAX_CONTEXT` 1800, `MIN_MSG_LEN` 20,
 `STOPWORDS`).
 
@@ -248,6 +270,38 @@ turn in the CLI and every gateway platform. What's worth doing:
   `git revert` it.
 - If you edit the live scripts in `~/.hermes/scripts/`, refresh the copies
   in this repo's `scripts/` before committing (they're separate files).
+
+## Update an existing install
+
+```bash
+cd ~/.hermes/plugins/fusion-memory && git pull
+
+# Code only — the two JSON files hold YOUR data and must not be overwritten
+cd scripts && cp *.py palace_audit_prompt.md ~/.hermes/scripts/
+
+# The audit prompt is copied into the cron job when it is created, so push the new one
+hermes cron edit "$(hermes cron list | awk '/^ +[0-9a-f]+ \[/{id=$1} /Name: +palace-audit$/{print id; exit}')" \
+  --prompt "$(cat ~/.hermes/scripts/palace_audit_prompt.md)"
+
+python3 ~/.hermes/scripts/audit_prep.py --self-test   # then restart Hermes
+```
+
+**Upgrading from 1.1 or earlier:** the old duplicate check could never fire (it compared
+each closet's `DATE:`/`TOPIC:` header lines), so an older palace may hold many duplicates.
+Clean them once, then let the nightly audit keep up:
+
+```bash
+cd ~/.hermes/memory-palace && git add -A && git commit -qm "pre-dedupe snapshot"
+python3 ~/.hermes/scripts/audit_prep.py --dedupe            # preview: what would go
+python3 ~/.hermes/scripts/audit_prep.py --dedupe --apply    # keeps the oldest copy of each
+python3 ~/.hermes/scripts/embed_index.py                    # drop deleted paths from the index
+git add -A && git commit -qm "dedupe"
+python3 ~/.hermes/scripts/audit_prep.py | grep -A6 "Core memory"   # any full MEMORY.md/USER.md?
+```
+
+Also from 1.1: `memory_hook.py` numbered new closets *count + 1*, which overwrites the
+newest closet in any room where one was deleted. 1.2 uses *max + 1* — update before
+deduping a live palace.
 
 ## Remove
 
@@ -288,6 +342,9 @@ returns you exactly to stock behavior.
 | A `wing_<technology>` keeps reappearing | That technology is listed under `projects` in `ingest_entities.json` — move it to `topics`. Technologies are rooms, never wings (rule 2b). Tonight's audit dissolves the stray wing. |
 | Palace ballooned overnight | Confirm the ingest is the delta version: `python3 ~/.hermes/scripts/ingest_infrastructure.py` should report a small delta or 0, never hundreds. Check `.ingest_state.json` exists (the dedup marker). |
 | First nightly audit on a brand-new palace | Runs clean (0 findings) and commits — no crash on an empty `wings/`. |
+| Agent stopped saving new memories / memory tool errors about the limit | Core `MEMORY.md` or `USER.md` is full. `python3 ~/.hermes/scripts/audit_prep.py \| grep -A6 "Core memory"` lists them (root and profiles). Move project/infra detail into closets, keep the file a `§`-separated list under ~60% of its limit. The nightly audit does this too. |
+| Recall shows the same note twice | Duplicates. `audit_prep.py --dedupe` previews, `--dedupe --apply` removes (snapshot first) — see *Update an existing install*. |
+| Capture writes nothing, extraction errors in the log | The capture LLM isn't at the default URL. Set `MEMORY_LLM_URL` in `~/.hermes/.env` (Phase 1). |
 
 ## Repository layout
 
@@ -302,7 +359,7 @@ fusion-memory/
 │   ├── memory_hook.py            # capture: extract → route → file → KG, + contradiction log
 │   ├── memory_capture.py         # raw capture pass
 │   ├── embed_index.py            # incremental vector index (Ollama → sqlite)
-│   ├── audit_prep.py             # nightly findings report for the audit agent
+│   ├── audit_prep.py             # nightly findings report (deterministic) + --dedupe + --self-test
 │   ├── palace_audit_prompt.md    # the audit agent's instructions (system-agnostic)
 │   │  # ── vault pipeline (Phase 4) ──
 │   ├── ingest_infrastructure.py  # Stage 2: vault git-delta → palace (idempotent, rule-2b)
@@ -325,8 +382,17 @@ fusion-memory/
   cache — fine to ~50k files, swap for a vector lib only past that.
 - **Playbook dedup is LLM-judged**, not enforced. Two sessions creating the
   same playbook simultaneously is possible and benign — the audit merges it.
-- **The audit is autonomous but bounded**: max 3 wings dissolved per night,
-  conservative-when-unsure, and every run is a git commit.
+- **The audit is autonomous but bounded**: max 3 wings dissolved and 10
+  same-summary groups merged per night, conservative-when-unsure, and every run
+  is a git commit.
+- **Detection is code, judgement is the model.** Everything that can be checked
+  mechanically (duplicates, limits, staleness, empty wings) is found by
+  `audit_prep.py`; the agent only acts on findings. A model asked to check its
+  own palace tends to agree with itself, and a broken detector looks exactly like
+  a clean night — so `audit_prep.py --self-test` plants the cases it must catch.
+- **Duplicate identity** = note text minus `DATE`/`SOURCE`/`CONFIDENCE` lines,
+  with `PEOPLE`/`PROJECTS` compared as sets. Notes that share a summary but
+  differ in body are left to the agent to merge.
 
 ## Credits
 
