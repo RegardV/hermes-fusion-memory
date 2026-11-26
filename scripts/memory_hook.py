@@ -194,13 +194,16 @@ def get_closet_path(wing: str, room: str) -> Path:
 # script (user data: updates never overwrite it). Env vars still win, but Hermes
 # cron scripts get a scrubbed environment where ~/.hermes/.env values do not
 # arrive — so the file, not .env, is what reaches the hourly capture.
-# Servers that route by model name (llama-swap, vLLM, any hosted API) reject a wrong
-# model with 404 — set "model" to an id from the server's /v1/models. Reasoning
-# models spend max_tokens on hidden thinking first; raise it, or turn thinking off
-# via "extra" (merged into the request body), e.g. for Qwen3 on llama.cpp:
+# "auto" (the default) follows the agent: url = Hermes' own model.base_url, model =
+# whatever the server has LOADED (llama-swap /running), else Hermes' model.default.
+# So a model or port swap in Hermes needs no change here. Pin explicit values only
+# for a dedicated capture endpoint. Servers that route by name (llama-swap, vLLM,
+# hosted APIs) answer a wrong model with 404. Reasoning models spend max_tokens on
+# hidden thinking first; raise it, or turn thinking off via "extra" (merged into
+# the request body), e.g. for Qwen3 on llama.cpp:
 #   "extra": {"chat_template_kwargs": {"enable_thinking": false}}
-LLM_DEFAULTS = {"url": "http://localhost:8000/v1/chat/completions", "model": "local-model",
-                "max_tokens": 4000, "extra": {}}
+LLM_DEFAULTS = {"url": "auto", "model": "auto", "max_tokens": 4000, "extra": {}}
+FALLBACK_BASE_URL = "http://localhost:8000/v1"
 LLM_SETTINGS_FILE = Path(__file__).with_name("memory_llm.json")
 
 
@@ -218,8 +221,57 @@ def llm_settings(path: Path = LLM_SETTINGS_FILE, env=os.environ) -> dict:
     return out
 
 
+def hermes_model_config(config: Path = HERMES / "config.yaml") -> dict:
+    """base_url/default from the top-level `model:` block of Hermes' config (stdlib, no yaml)."""
+    try:
+        block = re.search(r"^model:\n((?:[ \t]+.*\n?)*)", config.read_text(), re.M)
+    except OSError:
+        return {}
+    found = re.findall(r"^[ \t]+(base_url|default):[ \t]*['\"]?([^'\"\s#]+)", block.group(1), re.M) \
+        if block else []
+    return dict(found)
+
+
+def _get_json(url: str, timeout: int = 5):
+    import urllib.request
+    with urllib.request.urlopen(url, timeout=timeout) as resp:
+        return json.loads(resp.read())
+
+
+def resolve_endpoint(settings: dict, hermes: Optional[dict] = None, get_json=_get_json) -> tuple:
+    """(chat-completions url, model) with "auto" resolved at call time, never at import —
+    the plugin imports this module during Hermes startup, which must not wait on a server.
+    Model order: llama-swap's loaded model > Hermes' configured default > the only/first id
+    in /v1/models. 'First listed' comes last on purpose: on a multi-model llama-swap it
+    names a model that is NOT loaded, and asking for it would evict the one that is."""
+    hermes = hermes_model_config() if hermes is None else hermes
+    url = settings["url"]
+    if url == "auto":
+        url = (hermes.get("base_url") or FALLBACK_BASE_URL).rstrip("/") + "/chat/completions"
+    model = settings["model"]
+    if model != "auto":
+        return url, model
+    v1 = url.rsplit("/chat/completions", 1)[0]
+    root = v1.rsplit("/v1", 1)[0]
+    try:
+        ready = [m["model"] for m in get_json(root + "/running").get("running", [])
+                 if m.get("state") == "ready"]
+        if ready:
+            return url, ready[0]
+    except Exception:
+        pass  # not llama-swap, or unreachable
+    if hermes.get("default"):
+        return url, hermes["default"]
+    try:
+        ids = [m["id"] for m in get_json(v1 + "/models").get("data", [])]
+        if ids:
+            return url, ids[0]
+    except Exception:
+        pass
+    return url, "local-model"
+
+
 LLM = llm_settings()
-LLM_URL, LLM_MODEL = LLM["url"], LLM["model"]
 HALLS = {"facts", "preferences", "events", "discoveries", "advice"}
 
 EXTRACT_PROMPT = """You extract durable facts from a chat log for a personal knowledge graph.
@@ -264,20 +316,21 @@ EXTRACT_PROMPT = EXTRACT_PROMPT.replace("__PROJECT_EXAMPLES__", _project_example
 def llm_extract(chat_text: str) -> Optional[list]:
     """Ask the local model for atomic fact entries. None = LLM failed (retry later)."""
     import urllib.request
+    llm_url, llm_model = resolve_endpoint(LLM)
     body = json.dumps({
-        "model": LLM_MODEL,
+        "model": llm_model,
         "messages": [{"role": "user", "content": EXTRACT_PROMPT + chat_text}],
         "temperature": 0.2,
         "top_p": 0.8,
         "max_tokens": LLM["max_tokens"],
         **LLM["extra"],
     }).encode()
-    req = urllib.request.Request(LLM_URL, data=body, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(llm_url, data=body, headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
             choice = json.loads(resp.read())["choices"][0]
     except Exception as e:
-        print(f"LLM unavailable at {LLM_URL} (model {LLM_MODEL}), will retry next run: {e}")
+        print(f"LLM unavailable at {llm_url} (model {llm_model}), will retry next run: {e}")
         return None
     if choice.get("finish_reason") == "length":
         print(f"LLM reply hit max_tokens ({LLM['max_tokens']}) before finishing — raise max_tokens "

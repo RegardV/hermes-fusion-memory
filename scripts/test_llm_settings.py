@@ -22,7 +22,36 @@ def main():
         assert m.llm_settings(f, {"MEMORY_LLM_URL": "http://env/v1"})["url"] == "http://env/v1"
         f.write_text("{not json")
         assert m.llm_settings(f, {}) == m.LLM_DEFAULTS  # reported on stderr, not fatal
+    check_auto()
     print("ok")
+
+
+def check_auto():
+    """"auto" follows Hermes: its base_url, then the LOADED model, never just the first listed."""
+    swap = {"http://h:9/running": {"running": [{"model": "big", "state": "ready"}]},
+            "http://h:9/v1/models": {"data": [{"id": "small"}, {"id": "big"}]}}
+
+    def fake(table):
+        def get(url):
+            if url not in table:
+                raise OSError(url)
+            return table[url]
+        return get
+    auto = m.LLM_DEFAULTS
+    hermes = {"base_url": "http://h:9/v1/", "default": "cfg"}
+    url = "http://h:9/v1/chat/completions"
+    assert m.resolve_endpoint(auto, hermes, fake(swap)) == (url, "big")       # loaded wins
+    assert m.resolve_endpoint(auto, hermes, fake({})) == (url, "cfg")         # then Hermes default
+    plain = {"http://h:9/v1/models": swap["http://h:9/v1/models"]}
+    assert m.resolve_endpoint(auto, {"base_url": "http://h:9/v1"}, fake(plain)) == (url, "small")
+    assert m.resolve_endpoint(auto, {}, fake({}))[0] == m.FALLBACK_BASE_URL + "/chat/completions"
+    pinned = {**auto, "url": "http://x/v1/chat/completions", "model": "mine"}
+    assert m.resolve_endpoint(pinned, hermes, fake(swap)) == ("http://x/v1/chat/completions", "mine")
+    with __import__("tempfile").TemporaryDirectory() as tmp:
+        cfg = Path(tmp) / "config.yaml"
+        cfg.write_text("model:\n  default: q38\n  provider: custom\n  base_url: 'http://h:9/v1'\nother:\n  default: no\n")
+        assert m.hermes_model_config(cfg) == {"default": "q38", "base_url": "http://h:9/v1"}
+        assert m.hermes_model_config(Path(tmp) / "missing.yaml") == {}
 
 
 if __name__ == "__main__":

@@ -162,22 +162,29 @@ python3 ~/.hermes/scripts/audit_prep.py --self-test
 for t in ~/.hermes/scripts/test_*.py; do python3 "$t"; done
 ```
 
-**Capture needs an LLM — point it at yours.** Extraction calls any OpenAI-compatible
-endpoint. Set it in `~/.hermes/scripts/memory_llm.json` (user data: updates never
-overwrite it — and never edit the URL into `memory_hook.py`, they do overwrite that):
+**Capture uses the same LLM as Hermes — by default.** Settings live in
+`~/.hermes/scripts/memory_llm.json` (user data: updates never overwrite it — and never
+edit a URL into `memory_hook.py`, updates do overwrite that):
 
 ```json
 {
-  "url": "http://localhost:8000/v1/chat/completions",
-  "model": "your-model-id",
+  "url": "auto",
+  "model": "auto",
   "max_tokens": 4000,
   "extra": {"chat_template_kwargs": {"enable_thinking": false}}
 }
 ```
 
-- **`model`** must be an id your server lists — `curl -s localhost:8000/v1/models`.
-  A bare llama.cpp ignores it, but anything that routes by name (llama-swap, vLLM,
-  hosted APIs) answers a wrong one with **404**, and capture silently stops.
+- **`"auto"` follows Hermes**, checked on every run, so switching Hermes' model or port
+  needs no change here. `url` = `model.base_url` from `~/.hermes/config.yaml`. `model` =
+  the model the server has **loaded** (llama-swap `/running`), else Hermes'
+  `model.default`, else the only id in `/v1/models`. It never just takes the first
+  listed id: on a multi-model llama-swap that would load a second model and evict yours.
+- **Pin both** only for a dedicated capture server, e.g.
+  `"url": "http://localhost:7999/v1/chat/completions", "model": "<id from /v1/models>"`.
+  Anything that routes by name (llama-swap, vLLM, hosted APIs) answers a wrong model
+  with **404**. If Hermes uses a paid hosted API, pin a local endpoint here, or every
+  hourly capture bills that API.
 - **`extra`** is merged into the request body. The example turns off Qwen3-style
   thinking: a reasoning model otherwise spends `max_tokens` thinking, the JSON reply
   gets cut off, and capture logs *"hit max_tokens"*. Leave it `{}` for other models.
@@ -265,7 +272,7 @@ shipped copies are placeholders):
 |---|---|---|
 | `~/.hermes/scripts/ingest_entities.json` | empty people/projects + generic tech `topics` | your people & projects (they own wings); keep technologies in `topics` — they become rooms, never wings (rule 2b) |
 | `~/.hermes/scripts/recall_aliases.json` | generic synonyms (`deploy`, `wp`, …) | your shorthand — `"icc": ["innercanvas"]`, `"k8s": ["kubernetes"]` |
-| `~/.hermes/scripts/memory_llm.json` | `localhost:8000`, `local-model` | your capture LLM's URL, model id, token budget, extra request fields (Phase 1) |
+| `~/.hermes/scripts/memory_llm.json` | `"auto"` (follow Hermes' model) | pin a URL/model for a dedicated capture LLM; token budget; extra request fields (Phase 1) |
 | `vault-sync/SYNC-PROMPT.md` | `<host>` placeholders | your real hostnames + per-host spot-checks |
 
 Paths honor `HERMES_HOME` and `INFRA_VAULT` env overrides. Recall tuning knobs are
@@ -370,7 +377,7 @@ returns you exactly to stock behavior.
 | First nightly audit on a brand-new palace | Runs clean (0 findings) and commits — no crash on an empty `wings/`. |
 | Agent stopped saving new memories / memory tool errors about the limit | Core `MEMORY.md` or `USER.md` is full. `python3 ~/.hermes/scripts/audit_prep.py \| grep -A6 "Core memory"` lists them (root and profiles). Move project/infra detail into closets, keep the file a `§`-separated list under ~60% of its limit. The nightly audit does this too. |
 | Recall shows the same note twice | Duplicates. `audit_prep.py --dedupe` previews, `--dedupe --apply` removes (snapshot first) — see *Update an existing install*. |
-| Capture writes nothing: *"LLM unavailable … 404"* | Wrong `model` (or URL) for your server — compare `memory_llm.json` with `curl -s <host>/v1/models` (Phase 1). Capture retries every run and never advances past unread messages, so nothing is lost once fixed. |
+| Capture writes nothing: *"LLM unavailable … 404"* | A pinned `model` (or URL) your server doesn't serve — compare `memory_llm.json` with `curl -s <host>/v1/models`, or set both back to `"auto"` (Phase 1). Capture retries every run and never advances past unread messages, so nothing is lost once fixed. |
 | Capture writes nothing: *"hit max_tokens"* or *"not valid JSON"* | A reasoning model used the budget thinking. Set `"extra": {"chat_template_kwargs": {"enable_thinking": false}}` or raise `max_tokens` in `memory_llm.json`. |
 
 ## Repository layout
