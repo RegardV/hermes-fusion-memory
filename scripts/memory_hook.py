@@ -48,6 +48,8 @@ class Memory:
     verbatim: str
     confidence: str = "★★★★"
     source: str = ""  # provenance: where this claim came from
+    quote: str = ""  # the chat's own words that state the fact
+    quote_ok: bool = True  # quote found verbatim in the chat the model was shown
     entities: dict = field(default_factory=lambda: {"people": [], "projects": [], "topics": []})
 
 # ──────────────────────────────────────────────────────────────
@@ -285,6 +287,7 @@ Rules:
   project: the business or code project the fact belongs to__PROJECT_EXAMPLES__, or null. NEVER a technology: moodle, wordpress, docker, kubernetes, ssh, dns and similar are topics, not projects — put those in "topic" and name the project they serve, or null if unknown.
   person: person's first name the fact is about, or null
   summary: the fact in <= 20 words, self-contained
+  quote: the exact words from the chat log that state this fact, copied character for character, <= 25 words. No paraphrase. If no line states it, drop the entry.
   triples: 1-3 of {"s": short entity, "p": snake_case verb <= 3 words, "o": concrete value <= 12 words}
 - Triples are atomic: "o" is a value or short phrase, NEVER a sentence fragment of chat.
 - NEVER record a credential value: passwords, API keys, tokens, secrets, private keys.
@@ -393,6 +396,17 @@ def _valid_entry(e) -> bool:
     e["triples"] = kept
     return True
 
+def _norm(s: str) -> str:
+    return " ".join(str(s).casefold().split())
+
+
+def quote_in_source(quote, chat_text: str) -> bool:
+    """Deterministic check that a fact is backed by the chat's own words — the model
+    that extracted it is not asked to grade itself. Whitespace and case are ignored."""
+    q = _norm(quote).strip("\"'“”‘’ ")
+    return len(q) >= 8 and q in _norm(chat_text)
+
+
 def _entry_to_memory(e: dict) -> Memory:
     topic = re.sub(r"[^a-z0-9-]", "-", str(e.get("topic") or "general").lower()).strip("-") or "general"
     wing = ("wing_" + e["project"]) if e.get("project") else \
@@ -429,6 +443,10 @@ SOURCE: {memory.source or "-"}
 PEOPLE: {", ".join(memory.entities.get("people", [])) or "-"}
 PROJECTS: {", ".join(memory.entities.get("projects", [])) or "-"}
 """
+    if memory.quote:
+        content += f'QUOTE: "{" ".join(memory.quote.split())}"\n'
+    if not memory.quote_ok:
+        content += "QUOTE_CHECK: not found in source\n"
     path.write_text(content)
     return path
 
@@ -643,7 +661,11 @@ def run_hook(dry_run: bool = False):
     for e in entries:
         memory = _entry_to_memory(e)
         memory.source = source
+        memory.quote_ok = quote_in_source(e.get("quote") or "", chat_text)
+        memory.quote = scrub(e.get("quote") or "")  # checked raw, stored scrubbed
         print(f"  [{memory.hall}] {memory.wing}/{memory.room}: {memory.summary}")
+        if not memory.quote_ok:
+            print("    ! quote not found in source — flagged for the nightly audit")
         for t in e["triples"]:
             print(f"    ({t['s']}) -[{t['p']}]-> ({t['o']})")
         if not dry_run:

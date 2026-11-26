@@ -20,6 +20,8 @@ Above is tonight's findings report. For each finding:
 
 (7) Core memory near/over char limit — at the limit the memory tool silently refuses new saves. For each file listed, move project or infrastructure detail entries out into closets in the owning wing (verbatim, one closet per entry), and leave short pointers. Keep the file a clean list of entries separated by a line containing only §, and under 60% of its limit. Never drop a user preference; shorten it instead.
 
+(8) Facts whose quote is not in the source chat — capture checked each fact's quote against the chat it came from, in code, and these failed. SOURCE is session:A-B, a range of message ids. Read those messages: sqlite3 ~/.hermes/state.db "SELECT id, role, substr(content,1,2000) FROM messages WHERE id BETWEEN A AND B AND role IN ('user','assistant')". If the messages do state the fact, replace the QUOTE line with the exact words and delete the QUOTE_CHECK line. If they do not, delete the closet and close the triples it produced: find them with sqlite3 ~/.hermes/memory-palace/kg.db "SELECT subject, predicate, object FROM triples WHERE source_path='session:A-B' AND valid_until IS NULL", and set valid_until=date('now') only on the ones that restate this closet's summary. Handle at most 10 per night.
+
 Be conservative: when unsure, leave it and note why.
 
 FINALLY: update the 'Last audit' line under '## Recent Activity' in ~/.hermes/memory-palace/HOME.md to today's date with a one-line summary (the line always exists in a bootstrapped palace — replace it, do not append), then cd ~/.hermes/memory-palace && git add -A && git commit -m 'nightly audit: <one-line summary of changes>'.

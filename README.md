@@ -67,13 +67,18 @@ Five things, wired through Hermes' plugin API (`register(ctx)`):
    [vault-sync/](vault-sync/README.md)). An LLM distills decisions/facts/discoveries and routes them via
    `RESOLVER.md` rules into wings (projects/people) → rooms (topics) →
    closets (summaries) + drawers (detail), plus a SQLite knowledge graph.
+   Every fact carries a `QUOTE:` — the chat's own words for it — and code checks
+   that quote against the exact text the model was shown. A fact the chat never
+   said is still filed, but tagged `QUOTE_CHECK: not found in source` for the
+   nightly audit, never silently trusted.
    One `fcntl` lock serializes every entry point. Conflicting facts on
    functional predicates ("runs_on port 8787" vs "port 9999") are logged to
    `contradictions.md` instead of silently coexisting.
 
 4. **Nightly self-healing.** `audit_prep.py` finds problems **deterministically**
    (no LLM): logged contradictions, playbooks stale >90 days, exact-duplicate
-   notes, same-summary closets, empty wings, and core `MEMORY.md`/`USER.md`
+   notes, same-summary closets, facts whose quote failed the source check,
+   empty wings, and core `MEMORY.md`/`USER.md`
    files at ≥90% of their char limit (root and every profile) — at the limit
    Hermes' memory tool silently refuses new saves. A 03:00 `palace-audit` agent
    then acts on that report: exact duplicates are removed by the script
@@ -420,6 +425,10 @@ fusion-memory/
 - **The audit is autonomous but bounded**: max 3 wings dissolved and 10
   same-summary groups merged per night, conservative-when-unsure, and every run
   is a git commit.
+- **The quote check proves the words, not the reading.** It catches a fact the chat
+  never stated (the classic invented detail). It cannot catch a summary that misreads
+  a real quote — the quote sits next to the summary so you, and the audit, can see both.
+  Closets captured before 1.3 have no quote and are not flagged.
 - **Detection is code, judgement is the model.** Everything that can be checked
   mechanically (duplicates, limits, staleness, empty wings) is found by
   `audit_prep.py`; the agent only acts on findings. A model asked to check its

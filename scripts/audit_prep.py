@@ -28,7 +28,7 @@ UNROUTED_WING = "wing_general"
 LIST_MAX = 20
 
 # Lines that differ between two captures of the same fact; ignored for identity.
-VOLATILE = re.compile(r"^(?:(?:DATE|SOURCE|CONFIDENCE):|\*\*(?:Date|Source):\*\*).*$", re.M)
+VOLATILE = re.compile(r"^(?:(?:DATE|SOURCE|CONFIDENCE|QUOTE|QUOTE_CHECK):|\*\*(?:Date|Source):\*\*).*$", re.M)
 DATE = re.compile(r"^(?:DATE:|\*\*Date:\*\*)\s*(\d{4}-\d{2}-\d{2})", re.M)
 SUMMARY = re.compile(r"^SUMMARY:\s*(.+)$", re.M)
 LISTS = re.compile(r"^(PEOPLE|PROJECTS):\s*(.*)$", re.M)  # capture order varies; compare as sets
@@ -68,6 +68,17 @@ def same_summary_groups(memo: Path = MEMO) -> list:
         if m:
             groups[" ".join(m.group(1).split())[:200]].append(p)
     return [sorted(g) for g in groups.values() if len(g) > 1]
+
+
+def unsupported_quotes(memo: Path = MEMO) -> list:
+    """Closets whose capture-time quote was not found verbatim in the chat (QUOTE_CHECK line)."""
+    out = []
+    for p in sorted(memo.rglob("closets/*.md")):
+        text = p.read_text(errors="ignore")
+        if "\nQUOTE_CHECK:" in text:
+            src = re.search(r"^SOURCE:\s*(\S+)", text, re.M)
+            out.append(f"- {p} ({src.group(1) if src else 'no source'})")
+    return out
 
 
 def _char_limit(config: Path, key: str, default: int) -> int:
@@ -125,6 +136,8 @@ def report() -> str:
     _section(lines, "Exact-duplicate notes (run audit_prep.py --dedupe --apply after a snapshot)",
              [f"- keep {g[0]} drop {len(g) - 1}: {', '.join(str(p) for p in g[1:3])}"
               for g in dupes])
+    _section(lines, "Facts whose quote is not in the source chat (verify against SOURCE)",
+             unsupported_quotes())
     _section(lines, "Same-summary closets (merge, keep the newest facts)",
              [f"- {' <~> '.join(str(p) for p in g[:3])}" for g in same_summary_groups()])
     wings_dir = MEMO / "wings"
@@ -146,11 +159,14 @@ def _self_test():
         (room / "closet_0002.md").write_text(f"DATE: 2026-07-17\n{body}CONFIDENCE: 3\nSOURCE: session:9\n")
         (room / "closet_0004.md").write_text(f"DATE: 2026-07-19\n{body}PROJECTS: b, a\n")
         (room / "closet_0005.md").write_text(f"DATE: 2026-07-20\n{body}PROJECTS: a, b\n")
-        (room / "closet_0003.md").write_text("DATE: 2026-07-18\nTOPIC: ssh\nSUMMARY: Woo order -> n8n -> Moodle enrol\nPEOPLE: Regard\n")
+        (room / "closet_0003.md").write_text("DATE: 2026-07-18\nTOPIC: ssh\nSUMMARY: Woo order -> n8n -> Moodle enrol\nPEOPLE: Regard\n"
+                                             "SOURCE: session:5-9\nQUOTE: \"made up\"\nQUOTE_CHECK: not found in source\n")
         groups = duplicate_groups(memo)
         assert sorted([p.name for p in g] for g in groups) == [
             ["closet_0001.md", "closet_0002.md"], ["closet_0004.md", "closet_0005.md"]], groups
         assert len(same_summary_groups(memo)[0]) == 5
+        flagged = unsupported_quotes(memo)
+        assert len(flagged) == 1 and "closet_0003.md (session:5-9)" in flagged[0], flagged
         assert sorted(p.name for p in dedupe(memo)) == ["closet_0002.md", "closet_0005.md"]
         assert (room / "closet_0002.md").exists()
         dedupe(memo, apply=True)
@@ -164,7 +180,7 @@ def _self_test():
         found = core_memory_findings(home)
         assert len(found) == 1 and "MEMORY.md: 95/100" in found[0], found
     r = report()
-    assert "Unresolved contradictions" in r and "Exact-duplicate notes" in r
+    assert "Unresolved contradictions" in r and "Exact-duplicate notes" in r and "quote is not" in r
     print("self-test OK")
 
 
