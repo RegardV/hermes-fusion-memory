@@ -8,13 +8,17 @@ Above is tonight's findings report. For each finding:
 
 (2) Stale playbooks — read the playbook; if the procedure looks obsolete move it to ~/.hermes/playbooks/archive/, else leave it.
 
-(3) Duplicate candidates — read both closets; if they describe the same fact, merge into the better-located one and delete the other.
+(3a) Exact-duplicate notes — do NOT judge these by reading them. After the snapshot, run: python3 ~/.hermes/scripts/audit_prep.py --dedupe --apply (it keeps the oldest copy of each group, deterministically), then python3 ~/.hermes/scripts/embed_index.py to drop the deleted paths from the search index.
+
+(3b) Same-summary closets — read the closets in each group; if they describe the same fact, merge the newest details into the better-located one and delete the others. Handle at most 10 groups per night.
 
 (4) Empty wings — delete the empty directories.
 
 (5) Topic-named wings — list ~/.hermes/memory-palace/wings/; any wing named after a technology or tool rather than a project or person (see RESOLVER.md rule 2b) must be dissolved: read its closets, re-file each into the owning project's wing under rooms/<technology>/ (renumber closet/drawer files to avoid collisions), then delete the emptied wing. If a closet is shared across several projects or is generic to the technology itself, file it under wing_general/rooms/<technology>/. Dissolve at most 3 wings per night to keep runs bounded.
 
 (6) Redundant rooms — a room named the same as its wing (wing_x/rooms/x) gets its contents merged into the wing's most specific matching room, or renamed to a meaningful topic.
+
+(7) Core memory near/over char limit — at the limit the memory tool silently refuses new saves. For each file listed, move project or infrastructure detail entries out into closets in the owning wing (verbatim, one closet per entry), and leave short pointers. Keep the file a clean list of entries separated by a line containing only §, and under 60% of its limit. Never drop a user preference; shorten it instead.
 
 Be conservative: when unsure, leave it and note why.
 

@@ -332,7 +332,8 @@ def _entry_to_memory(e: dict) -> Memory:
 def write_closet(memory: Memory, closet_dir: Path):
     """Write a compressed summary (closet)."""
     ensure_dir(closet_dir)
-    idx = len(list(closet_dir.glob("*.md"))) + 1
+    # max+1, not count+1: after a dedupe removes a middle closet, count+1 would overwrite the newest.
+    idx = max((int(p.stem.split("_")[-1]) for p in closet_dir.glob("closet_*.md")), default=0) + 1
     path = closet_dir / f"closet_{idx:04d}.md"
     content = f"""DATE: {datetime.now().strftime("%Y-%m-%d")}
 TOPIC: {memory.topic}
